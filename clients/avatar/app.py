@@ -1,0 +1,395 @@
+"""Avatar window: Loji's face + chat, talking to the core's POST /chat.
+
+State flow:  idle -> listening (you type) -> thinking (request sent)
+             -> speaking (reply types out, mouth moves, emotion shows)
+             -> idle (emotion held a few seconds, then back to neutral).
+Long inactivity makes her sleepy; any key or click wakes her.
+F1 shows the emotion test panel, Ctrl+T toggles always-on-top.
+"""
+from __future__ import annotations
+
+import argparse
+import queue
+import threading
+import time
+import tkinter as tk
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+from tkinter import font as tkfont
+
+import yaml
+
+from .client import CoreError, LojiClient
+from .expressions import EXPRESSIONS, STATES
+from .renderers import RENDERERS, make_renderer
+
+ROOT = Path(__file__).resolve().parents[2]
+BG, PANEL, FG, DIM = "#1e1e1e", "#262626", "#e6e6e6", "#8a8a8a"
+YOU, ERR, OK = "#7cc4ff", "#ff7b72", "#5fd38d"
+VOWELS = set("aeiouyAEIOUY") | set("āēīōū")
+
+
+@dataclass
+class Settings:
+    core_url: str = "http://127.0.0.1:8765"
+    session_id: str = "default"
+    renderer: str = "face"
+    sprite_dir: str = "assets/avatar/default"
+    use_tools: bool | None = None
+    topmost: bool = False
+    emotion_hold_seconds: float = 10.0
+    sleep_after_minutes: float = 5.0
+    chars_per_second: float = 45.0
+    token: str = ""
+
+
+def load_settings(path: str | Path | None = None) -> Settings:
+    p = Path(path) if path else ROOT / "config.yaml"
+    if not p.is_absolute():
+        p = ROOT / p
+    raw = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    raw = raw or {}
+    av = raw.get("avatar") or {}
+    srv = raw.get("server") or {}
+    s = Settings()
+    if srv:  # default to wherever the core listens
+        s.core_url = f"http://{srv.get('host', '127.0.0.1')}:{srv.get('port', 8765)}"
+    names = {f.name for f in fields(Settings)}
+    return replace(s, **{k: v for k, v in av.items() if k in names and v is not None})
+
+
+class AvatarApp:
+    def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None):
+        self.root, self.cfg = root, settings
+        self.client = client or LojiClient(settings.core_url, settings.session_id, settings.token)
+        self.results: queue.Queue = queue.Queue()
+        self.busy = False
+        self.pending: dict | None = None
+        self.speech: list[str] = []
+        self.speech_budget = 0.0
+        self.talk = 0.0
+        self.emotion = "neutral"
+        self.state = "idle"
+        self.emotion_until = 0.0
+        self.listen_until = 0.0
+        self.last_activity = time.monotonic()
+        self.asleep = False
+        self.last_tick = time.monotonic()
+        self._build()
+        self.set_state("idle")
+        self.root.after(50, self._loop)
+        self._background(self._startup, self._on_startup)
+
+    # -- UI ------------------------------------------------------------------
+    def _build(self) -> None:
+        r = self.root
+        r.title("Loji")
+        r.configure(bg=BG)
+        r.geometry("500x780")
+        r.minsize(420, 640)
+        r.attributes("-topmost", bool(self.cfg.topmost))
+        base = tkfont.nametofont("TkDefaultFont").actual("family")
+        self.font = (base, 10)
+
+        opts = {"bg": BG}
+        if self.cfg.renderer == "sprites":
+            opts["sprite_dir"] = str(ROOT / self.cfg.sprite_dir) if not Path(
+                self.cfg.sprite_dir).is_absolute() else self.cfg.sprite_dir
+        self.renderer = make_renderer(self.cfg.renderer, r, 480, 340, **opts)
+        self.renderer.widget.pack(pady=(10, 0))
+        self.renderer.widget.bind("<Button-1>", lambda _e: self._poke())
+
+        self.status = tk.Label(r, text="", bg=BG, fg=DIM, font=(base, 9))
+        self.status.pack()
+        self.mood = tk.Label(r, text="", bg=BG, fg=FG, font=(base, 13))
+        self.mood.pack(pady=(2, 6))
+
+        box = tk.Frame(r, bg=PANEL)
+        box.pack(fill="both", expand=True, padx=12)
+        self.log = tk.Text(box, wrap="word", bg=PANEL, fg=FG, insertbackground=FG, relief="flat",
+                           font=self.font, padx=10, pady=8, height=10, state="disabled")
+        sb = tk.Scrollbar(box, command=self.log.yview)
+        self.log.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.log.pack(side="left", fill="both", expand=True)
+        self.log.tag_configure("you", foreground=YOU, spacing1=6)
+        self.log.tag_configure("loji", foreground=FG, spacing1=6)
+        self.log.tag_configure("name", font=(base, 10, "bold"))
+        self.log.tag_configure("sys", foreground=DIM, font=(base, 9, "italic"), spacing1=6)
+        self.log.tag_configure("err", foreground=ERR, spacing1=6)
+        self.log.tag_configure("old", foreground=DIM)
+
+        self.pending_bar = tk.Frame(r, bg="#3a2f1e")
+        self.pending_label = tk.Label(self.pending_bar, text="", bg="#3a2f1e", fg="#ffd27a",
+                                      justify="left", wraplength=300, font=self.font)
+        self.pending_label.pack(side="left", padx=8, pady=6, fill="x", expand=True)
+        tk.Button(self.pending_bar, text="Deny", command=lambda: self._confirm(False)).pack(
+            side="right", padx=(4, 8))
+        tk.Button(self.pending_bar, text="Approve", command=lambda: self._confirm(True)).pack(
+            side="right")
+
+        row = tk.Frame(r, bg=BG)
+        row.pack(fill="x", padx=12, pady=10)
+        self.entry = tk.Entry(row, bg=PANEL, fg=FG, insertbackground=FG, relief="flat",
+                              font=(base, 11))
+        self.entry.pack(side="left", fill="x", expand=True, ipady=6)
+        self.send_btn = tk.Button(row, text="Send", width=8, command=self.send)
+        self.send_btn.pack(side="right", padx=(8, 0))
+        self.entry.bind("<Return>", lambda _e: self.send())
+        self.entry.bind("<KeyRelease>", self._on_typing)
+        self.entry.bind("<Escape>", lambda _e: self.entry.delete(0, "end"))
+        self.entry.focus_set()
+
+        self.debug = tk.Frame(r, bg=BG)
+        names = list(EXPRESSIONS) + [s for s in STATES]
+        for i, name in enumerate(names):
+            is_state = i >= len(EXPRESSIONS)
+            cmd = (lambda n=name: self.set_state(n)) if is_state else (lambda n=name: self.preview(n))
+            tk.Button(self.debug, text=name.capitalize(), width=9, command=cmd,
+                      fg="#1e4a8a" if is_state else "black").grid(row=i // 5, column=i % 5, padx=2, pady=2)
+        r.bind("<F1>", lambda _e: self._toggle_debug())
+        r.bind("<Control-t>", lambda _e: self._toggle_topmost())
+        r.bind_all("<Key>", lambda _e: self._activity(), add="+")
+        r.bind_all("<Button>", lambda _e: self._activity(), add="+")
+
+    def _toggle_debug(self) -> None:
+        if self.debug.winfo_ismapped():
+            self.debug.pack_forget()
+        else:
+            self.debug.pack(pady=(0, 10))
+
+    def _toggle_topmost(self) -> None:
+        self.root.attributes("-topmost", not self.root.attributes("-topmost"))
+        self._sys("always on top: " + ("on" if self.root.attributes("-topmost") else "off"))
+
+    def write(self, text: str, tag: str | tuple, name: str | None = None) -> None:
+        tags = (tag,) if isinstance(tag, str) else tuple(tag)
+        self.log.configure(state="normal")
+        if self.log.index("end-1c") != "1.0":
+            self.log.insert("end", "\n")
+        if name:
+            self.log.insert("end", f"{name}  ", tags + ("name",))
+        self.log.insert("end", text, tags)
+        self.log.configure(state="disabled")
+        self.log.see("end")
+
+    def _append(self, text: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", text, "loji")
+        self.log.configure(state="disabled")
+        self.log.see("end")
+
+    def _sys(self, text: str) -> None:
+        self.write(text, "sys")
+
+    # -- emotion / state -----------------------------------------------------
+    def set_emotion(self, emotion: str, hold: float | None = None) -> None:
+        self.emotion = emotion if emotion in EXPRESSIONS else "neutral"
+        self.renderer.set_emotion(self.emotion)
+        hold = self.cfg.emotion_hold_seconds if hold is None else hold
+        self.emotion_until = time.monotonic() + hold if self.emotion != "neutral" else 0.0
+        self._update_mood()
+
+    def set_state(self, state: str) -> None:
+        self.state = state
+        self.renderer.set_state(state)
+        self._update_mood()
+
+    def preview(self, emotion: str) -> None:
+        """Test panel: show an emotion without chatting."""
+        self.set_state("idle")
+        self.set_emotion(emotion, hold=30)
+
+    def _update_mood(self) -> None:
+        label = self.emotion.upper()
+        if self.state in ("listening", "thinking", "error"):
+            label = self.state.upper()
+        elif self.state == "speaking":
+            label = f"{self.emotion.upper()}  ·  speaking"
+        self.mood.configure(text=label)
+
+    def _activity(self) -> None:
+        self.last_activity = time.monotonic()
+        if self.asleep:
+            self.asleep = False
+            self.set_emotion("surprised", hold=1.5)
+
+    def _poke(self) -> None:
+        if self.state == "idle" and not self.asleep:
+            self.set_emotion("surprised" if self.emotion != "surprised" else "happy", hold=2.0)
+
+    def _on_typing(self, event) -> None:
+        if event.keysym in ("Return", "Escape"):
+            return
+        if self.state in ("idle", "listening") and self.entry.get().strip():
+            self.listen_until = time.monotonic() + 3.0
+            if self.state != "listening":
+                self.set_state("listening")
+
+    # -- network (worker threads, results handled on the Tk thread) ----------
+    def _background(self, fn, on_ok, on_err=None) -> None:
+        def run():
+            try:
+                self.results.put((on_ok, fn()))
+            except CoreError as e:
+                self.results.put((on_err or self._on_error, e))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _startup(self) -> dict:
+        info = self.client.health()
+        return {"health": info, "history": self.client.history(12), "pending": self.client.pending()}
+
+    def _on_startup(self, data: dict) -> None:
+        h = data["health"]
+        tools = "tools on" if h.get("tools_enabled") else "tools off"
+        self.status.configure(text=f"●  {h.get('model', '?')}  ·  {tools}  ·  {self.cfg.core_url}",
+                              fg=OK if h.get("ollama") else ERR)
+        if not h.get("ollama"):
+            self._sys("Core is up but Ollama isn't answering. Start Ollama, then try again.")
+        for m in data["history"]:
+            if m["role"] == "user":
+                self.write(m["content"], ("you", "old"), "You")
+            else:
+                self.write(m["content"], ("loji", "old"), "Loji")
+        if data["history"]:
+            self._sys("(earlier messages)")
+        if data["pending"]:
+            p = data["pending"][-1]
+            self._show_pending({"run_id": p["run_id"], "summary": p["summary"]})
+        self.set_emotion("happy", hold=3)
+
+    def _on_error(self, err: Exception) -> None:
+        self.busy = False
+        self.send_btn.configure(state="normal")
+        self.write(str(err), "err")
+        self.status.configure(text=f"●  offline  ·  {self.cfg.core_url}", fg=ERR)
+        self.set_state("error")
+        self.emotion_until = time.monotonic() + 4  # error face, then back to idle
+
+    def send(self) -> None:
+        text = self.entry.get().strip()
+        if not text or self.busy:
+            return
+        if self.pending:
+            self._sys("Approve or deny the pending action first.")
+            return
+        self.entry.delete(0, "end")
+        self._finish_speech()
+        self.write(text, "you", "You")
+        self.busy = True
+        self.send_btn.configure(state="disabled")
+        self.set_state("thinking")
+        self._background(lambda: self.client.chat(text, self.cfg.use_tools), self._on_reply)
+
+    def _confirm(self, approve: bool) -> None:
+        if not self.pending or self.busy:
+            return
+        run_id = self.pending["run_id"]
+        self._hide_pending()
+        self._sys("approved" if approve else "denied")
+        self.busy = True
+        self.set_state("thinking")
+        self._background(lambda: self.client.confirm(run_id, approve), self._on_reply)
+
+    def _on_reply(self, data: dict) -> None:
+        self.busy = False
+        self.send_btn.configure(state="normal")
+        if self.state == "error":
+            self.status.configure(fg=OK)
+        self.speak(data.get("reply", ""), data.get("emotion", "neutral"))
+        if data.get("pending_action"):
+            self._show_pending(data["pending_action"])
+
+    def _show_pending(self, action: dict) -> None:
+        self.pending = action
+        self.pending_label.configure(text=f"Loji wants to run:\n{action['summary']}")
+        self.pending_bar.pack(fill="x", padx=12, pady=(8, 0), before=self.entry.master)
+
+    def _hide_pending(self) -> None:
+        self.pending = None
+        self.pending_bar.pack_forget()
+
+    # -- speaking ------------------------------------------------------------
+    def speak(self, text: str, emotion: str) -> None:
+        self.set_emotion(emotion)
+        self.write("", "loji", "Loji")
+        self.speech = list(text)
+        self.speech_budget = 0.0
+        self.set_state("speaking")
+
+    def _finish_speech(self) -> None:
+        if self.speech:
+            self._append("".join(self.speech))
+            self.speech = []
+
+    def _speak_step(self, dt: float) -> None:
+        rate = max(self.cfg.chars_per_second, len(self.speech) / 8.0)  # long replies speed up
+        self.speech_budget += rate * dt
+        n = int(self.speech_budget)
+        target = self.talk * 0.5
+        if n:
+            self.speech_budget -= n
+            chunk, self.speech = self.speech[:n], self.speech[n:]
+            self._append("".join(chunk))
+            last = chunk[-1]
+            target = 1.0 if last in VOWELS else 0.15 if last in " \n.,!?;:" else 0.5
+        self.talk += (target - self.talk) * 0.6
+        self.renderer.set_talk_level(self.talk)
+        if not self.speech:
+            self.talk = 0.0
+            self.renderer.set_talk_level(0.0)
+            self.emotion_until = time.monotonic() + self.cfg.emotion_hold_seconds
+            self.set_state("idle")
+
+    # -- main loop -----------------------------------------------------------
+    def step(self, now: float, dt: float) -> None:
+        while True:
+            try:
+                cb, value = self.results.get_nowait()
+            except queue.Empty:
+                break
+            cb(value)
+        if self.state == "speaking":
+            self._speak_step(dt)
+        elif self.state == "listening" and (now > self.listen_until or not self.entry.get().strip()):
+            self.set_state("idle")
+        elif self.state == "error" and now > self.emotion_until:
+            self.set_state("idle")
+            self.set_emotion("concerned", hold=4)
+        elif self.state == "idle":
+            if self.emotion_until and now > self.emotion_until:
+                self.set_emotion("neutral")
+            idle_for = now - self.last_activity
+            if (not self.asleep and not self.busy and self.cfg.sleep_after_minutes > 0
+                    and idle_for > self.cfg.sleep_after_minutes * 60):
+                self.asleep = True
+                self.set_emotion("sleepy", hold=10 ** 9)
+        self.renderer.tick(dt)
+
+    def _loop(self) -> None:
+        now = time.monotonic()
+        dt, self.last_tick = now - self.last_tick, now
+        try:
+            self.step(now, dt)
+        finally:
+            self.root.after(33, self._loop)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m clients.avatar", description="Loji avatar window")
+    ap.add_argument("--config", help="config.yaml path (default: repo config.yaml)")
+    ap.add_argument("--url", help="core URL, e.g. http://127.0.0.1:8765")
+    ap.add_argument("--session", help="session id (default from config)")
+    ap.add_argument("--renderer", choices=sorted(RENDERERS))
+    ap.add_argument("--sprites", help="sprite folder for --renderer sprites")
+    ap.add_argument("--topmost", action="store_true", help="keep the window above others")
+    a = ap.parse_args(argv)
+    s = load_settings(a.config)
+    over = {"core_url": a.url, "session_id": a.session, "renderer": a.renderer, "sprite_dir": a.sprites,
+            "topmost": a.topmost or None}
+    s = replace(s, **{k: v for k, v in over.items() if v is not None})
+    if a.sprites and not a.renderer:
+        s = replace(s, renderer="sprites")
+    root = tk.Tk()
+    AvatarApp(root, s)
+    root.mainloop()
