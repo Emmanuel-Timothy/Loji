@@ -14,12 +14,12 @@ import tkinter as tk
 from ..expressions import EXPRESSIONS, Expression, approach, resolve
 from .base import Renderer
 
-SKIN = (222, 156, 104)
-SKIN_EDGE = (110, 72, 48)
+SKIN = (250, 238, 230)
+SKIN_EDGE = (176, 150, 140)
 EYE = (44, 32, 48)
 BROW = (70, 46, 34)
 MOUTH = (110, 36, 46)
-BLUSH = (240, 112, 122)
+BLUSH = (246, 150, 160)
 
 
 def _hex(c) -> str:
