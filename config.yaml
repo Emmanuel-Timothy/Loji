@@ -16,6 +16,15 @@ agent:
   timeout_seconds: 300
   poll_seconds: 1.0
 
+telegram:
+  # Telegram bot: python -m clients.telegram  (token + your user ID go in .env)
+  # Long polling only: no webhook, no open port.
+  session_id: telegram        # its own conversation, separate from the avatar's
+  use_tools: null             # null = follow agent.enabled; /tools on|off|auto changes it until restart
+  show_emotion: true          # emoji in front of each reply
+  poll_timeout: 30            # seconds per getUpdates long poll
+  skip_older_than_minutes: 10 # ignore messages sent while the bot was off
+
 server:
   host: 127.0.0.1             # localhost only until M6
   port: 8765

@@ -8,7 +8,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - M2 core API + SQLite history + persona: done
 - M3 tools via Hermes Agent (web search, system info, confirm step): merged, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
 - Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
-- M4 avatar window reading emotions from `/chat`: this commit, see [docs/avatar.md](docs/avatar.md)
+- M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
+- M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
 
 ## Layout
 | File | What |
@@ -22,6 +23,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/server.py` | FastAPI app |
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
 | `clients/avatar/renderers/` | swappable art: `face` (drawn), `sprites` (image per emotion) |
+| `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
 | `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
 | `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
 | `tests/` | offline tests, Ollama mocked |
@@ -73,6 +75,13 @@ irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json; char
 .\.venv\Scripts\python.exe -m clients.avatar      # core must be running
 ```
 F1 opens the emotion test panel. Details, sprite packs and the renderer interface: [docs/avatar.md](docs/avatar.md).
+
+## Telegram (M5)
+```powershell
+.\.venv\Scripts\python.exe -m clients.telegram --whoami   # once: prints your Telegram user ID
+.\.venv\Scripts\python.exe -m clients.telegram            # core must be running
+```
+BotFather steps and verification: [docs/telegram.md](docs/telegram.md).
 
 ## Tools (M3)
 `agent.enabled` in `config.yaml` switches tools on (Hermes) or off (plain Ollama, no internet).
