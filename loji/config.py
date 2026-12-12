@@ -1,0 +1,53 @@
+"""Load config.yaml (+ .env). Paths resolve relative to the repo root."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass(frozen=True)
+class Config:
+    model_name: str
+    ollama_host: str
+    think: bool
+    num_ctx: int
+    temperature: float
+    timeout_seconds: float
+    host: str
+    port: int
+    db_path: Path
+    history_messages: int
+    persona_name: str
+    user_name: str
+
+
+def load_config(path: str | os.PathLike | None = None) -> Config:
+    load_dotenv(ROOT / ".env")
+    cfg_path = Path(path or os.getenv("LOJI_CONFIG", ROOT / "config.yaml"))
+    if not cfg_path.is_absolute():
+        cfg_path = ROOT / cfg_path
+    raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    m, s, mem, p = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona"))
+    db_path = Path(mem.get("db_path", "data/loji.db"))
+    if not db_path.is_absolute():
+        db_path = ROOT / db_path
+    return Config(
+        model_name=m.get("name", "qwen3:8b"),
+        ollama_host=m.get("ollama_host", "http://localhost:11434").rstrip("/"),
+        think=bool(m.get("think", False)),
+        num_ctx=int(m.get("num_ctx", 8192)),
+        temperature=float(m.get("temperature", 0.7)),
+        timeout_seconds=float(m.get("timeout_seconds", 180)),
+        host=s.get("host", "127.0.0.1"),
+        port=int(s.get("port", 8765)),
+        db_path=db_path,
+        history_messages=int(mem.get("history_messages", 20)),
+        persona_name=p.get("name", "Loji"),
+        user_name=p.get("user_name", "Timothy"),
+    )
