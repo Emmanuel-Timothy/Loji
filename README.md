@@ -6,7 +6,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 ## Status
 - M1 model runs locally: done (qwen3:8b, 100% GPU)
 - M2 core API + SQLite history + persona: done
-- M3 tools via Hermes Agent (web search, system info, confirm step): this commit, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- M3 tools via Hermes Agent (web search, system info, confirm step): merged, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
 
 ## Layout
 | File | What |
@@ -18,6 +19,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
+| `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
+| `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
 | `tests/` | offline tests, Ollama mocked |
 
 ## API

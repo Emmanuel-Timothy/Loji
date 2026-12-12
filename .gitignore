@@ -9,3 +9,9 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+evals/results/
+# Heretic / GGUF work (big files, live outside the repo by default)
+heretic-work/
+*.gguf
+*.safetensors
+checkpoints/
