@@ -50,7 +50,7 @@ def test_conversation_survives_restart(tmp_path):
     with make_client(tmp_path, calls) as c:
         r = c.post("/chat", json={"message": "my name is Timothy"}).json()
         assert r["emotion"] == "happy" and r["reply"] == "You said: my name is Timothy"
-        assert calls[0]["think"] is False and calls[0]["options"]["num_ctx"] == 8192
+        assert calls[0]["think"] is False and calls[0]["options"]["num_ctx"] == 16384
 
     # new app + new connection = simulated server restart
     with make_client(tmp_path, calls) as c:

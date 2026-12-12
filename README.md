@@ -5,7 +5,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 
 ## Status
 - M1 model runs locally: done (qwen3:8b, 100% GPU)
-- M2 core API + SQLite history + persona: this commit
+- M2 core API + SQLite history + persona: done
+- M3 tools via Hermes Agent (web search, system info, confirm step): this commit, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
 
 ## Layout
 | File | What |
@@ -14,6 +15,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/persona.py` | system prompt, emotion list, tag parsing |
 | `loji/db.py` | SQLite: `messages` (history) and `facts` (long-term memory) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
+| `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
+| `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
 | `tests/` | offline tests, Ollama mocked |
 
@@ -21,7 +24,9 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | `/health` | | model, Ollama reachable, emotions |
-| POST | `/chat` | `{"message": "...", "session_id": "default"}` | `{"reply", "emotion", "session_id", "message_id"}` |
+| POST | `/chat` | `{"message": "...", "session_id": "default", "use_tools": null}` | `{"reply", "emotion", "session_id", "message_id", "used_tools", "pending_action"}` |
+| GET | `/pending` | `?session_id=default` | actions waiting for approval |
+| POST | `/chat/confirm` | `{"run_id": "...", "approve": true}` | the reply after the action ran (or was denied) |
 | GET | `/history` | `?session_id=default&limit=50` | stored messages |
 | DELETE | `/history` | `?session_id=default` | clears one session |
 | GET/POST | `/facts` | `{"fact": "..."}` | long-term facts (injected into the system prompt) |
@@ -57,7 +62,13 @@ $b = [Text.Encoding]::UTF8.GetBytes('{"message":"你好，你是谁？"}')
 irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json; charset=utf-8" -Body $b
 ```
 
+## Tools (M3)
+`agent.enabled` in `config.yaml` switches tools on (Hermes) or off (plain Ollama, no internet).
+A client can override per message with `"use_tools": false`.
+If Hermes wants to run something dangerous, `/chat` returns `pending_action` and nothing runs
+until `POST /chat/confirm`. New messages in that session get HTTP 409 until it is answered.
+
 ## Notes
 - `think: false` in `config.yaml` turns off Qwen3 reasoning (faster). When on, reasoning is stored in the DB, never shown.
-- `num_ctx: 8192` raises Ollama's 4096 default. Check `ollama ps` stays under ~7 GB; lower to 4096 if not.
+- `num_ctx: 16384` must match `OLLAMA_CONTEXT_LENGTH` (see docs/hermes-setup.md). Check `ollama ps` shows 100% GPU.
 - `.env` and `data/` are git-ignored.
