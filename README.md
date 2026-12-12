@@ -6,7 +6,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 ## Status
 - M1 model runs locally: done (qwen3:8b, 100% GPU)
 - M2 core API + SQLite history + persona: done
-- M3 tools via Hermes Agent (web search, system info, confirm step): done, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- M3 tools via Hermes Agent (web search, system info, confirm step): merged, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
 - M4 avatar window reading emotions from `/chat`: this commit, see [docs/avatar.md](docs/avatar.md)
 
 ## Layout
@@ -21,6 +22,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/server.py` | FastAPI app |
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
 | `clients/avatar/renderers/` | swappable art: `face` (drawn), `sprites` (image per emotion) |
+| `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
+| `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
 | `tests/` | offline tests, Ollama mocked |
 
 ## API

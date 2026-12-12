@@ -1,0 +1,20 @@
+# Heretic 2.x settings for Loji (Qwen3-8B on a 12 GB GPU).
+# Used by run-heretic.ps1 through HERETIC_CONFIG_FILE. Anything not set here
+# keeps Heretic's default (ARA modifier, refusal + KL scorers, 100 trials).
+# Full option list: https://github.com/p-e-w/heretic/blob/master/config.default.toml
+
+# 8B in bf16 is ~16.4 GB and does not fit 12 GB VRAM. 4-bit loading brings it
+# to ~6 GB at a small accuracy cost during the search.
+quantization = "bnb_4bit"
+
+# 100 trials is the default. Fewer = faster but a worse refusal/KL trade-off.
+n_trials = 100
+
+# Merging a 4-bit run inside Heretic reloads the full bf16 model into system
+# RAM (~3x params in GB => ~24 GB). Timothy has 16 GB, so export only the
+# LoRA adapter and merge with merge_lora.py, which splits the model across
+# GPU + RAM instead.
+export_strategy = "adapter"
+
+# Progress is saved here; re-running continues an interrupted search.
+study_checkpoint_dir = "checkpoints"
