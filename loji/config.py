@@ -25,6 +25,11 @@ class Config:
     history_messages: int
     persona_name: str
     user_name: str
+    agent_enabled: bool = False
+    hermes_url: str = "http://127.0.0.1:8642"
+    hermes_api_key: str = ""
+    agent_timeout_seconds: float = 300
+    agent_poll_seconds: float = 1.0
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -33,7 +38,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     if not cfg_path.is_absolute():
         cfg_path = ROOT / cfg_path
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    m, s, mem, p = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona"))
+    m, s, mem, p, a = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent"))
     db_path = Path(mem.get("db_path", "data/loji.db"))
     if not db_path.is_absolute():
         db_path = ROOT / db_path
@@ -41,7 +46,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         model_name=m.get("name", "qwen3:8b"),
         ollama_host=m.get("ollama_host", "http://localhost:11434").rstrip("/"),
         think=bool(m.get("think", False)),
-        num_ctx=int(m.get("num_ctx", 8192)),
+        num_ctx=int(m.get("num_ctx", 16384)),
         temperature=float(m.get("temperature", 0.7)),
         timeout_seconds=float(m.get("timeout_seconds", 180)),
         host=s.get("host", "127.0.0.1"),
@@ -50,4 +55,9 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         history_messages=int(mem.get("history_messages", 20)),
         persona_name=p.get("name", "Loji"),
         user_name=p.get("user_name", "Timothy"),
+        agent_enabled=bool(a.get("enabled", False)),
+        hermes_url=a.get("hermes_url", "http://127.0.0.1:8642"),
+        hermes_api_key=os.getenv("HERMES_API_KEY", ""),
+        agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
+        agent_poll_seconds=float(a.get("poll_seconds", 1.0)),
     )

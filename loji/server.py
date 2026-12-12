@@ -1,4 +1,11 @@
-"""FastAPI core. All clients (avatar, Telegram, LAN) talk to POST /chat."""
+"""FastAPI core. All clients (avatar, Telegram, LAN) talk to POST /chat.
+
+Two backends:
+- plain: Ollama directly (no tools)
+- agent: Hermes Agent API server (web search, system info, ...) with a
+  confirm step: if Hermes wants to run a dangerous action, /chat returns
+  `pending_action` and nothing runs until POST /chat/confirm.
+"""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -9,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .config import Config, load_config
 from .db import Store
+from .hermes import HermesClient, HermesError, RunResult
 from .llm import LLMError, OllamaClient
 from .persona import EMOTIONS, build_system_prompt, parse_reply
 
@@ -16,62 +24,139 @@ from .persona import EMOTIONS, build_system_prompt, parse_reply
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     session_id: str = Field(default="default", min_length=1, max_length=100)
+    use_tools: bool | None = None   # None = config agent.enabled
+
+
+class PendingAction(BaseModel):
+    run_id: str
+    summary: str
 
 
 class ChatOut(BaseModel):
     reply: str
     emotion: str
     session_id: str
-    message_id: int
+    message_id: int | None = None
+    used_tools: bool = False
+    pending_action: PendingAction | None = None
+
+
+class ConfirmIn(BaseModel):
+    run_id: str = Field(min_length=1, max_length=200)
+    approve: bool
 
 
 class FactIn(BaseModel):
     fact: str = Field(min_length=1, max_length=1000)
 
 
-def create_app(cfg: Config | None = None, llm: OllamaClient | None = None) -> FastAPI:
+def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
+               hermes: HermesClient | None = None) -> FastAPI:
     cfg = cfg or load_config()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.store = Store(cfg.db_path)
         app.state.llm = llm or OllamaClient(cfg)
+        app.state.hermes = hermes
+        if app.state.hermes is None and cfg.hermes_api_key:
+            app.state.hermes = HermesClient(cfg.hermes_url, cfg.hermes_api_key,
+                                            timeout_seconds=cfg.agent_timeout_seconds,
+                                            poll_seconds=cfg.agent_poll_seconds)
         yield
         app.state.store.close()
         app.state.llm.close()
+        if app.state.hermes:
+            app.state.hermes.close()
 
-    app = FastAPI(title="Loji core", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Loji core", version="0.3.0", lifespan=lifespan)
+
+    def system_prompt() -> str:
+        facts = [f["fact"] for f in app.state.store.list_facts()]
+        return build_system_prompt(cfg.persona_name, cfg.user_name, facts)
+
+    def history_for_model(session_id: str) -> list[dict]:
+        out = []
+        for m in app.state.store.recent_messages(session_id, cfg.history_messages):
+            content = m["content"]
+            if m["role"] == "assistant":  # show the model its own tag format
+                content = f"[emotion: {m['emotion'] or 'neutral'}]\n{content}"
+            out.append({"role": m["role"], "content": content})
+        return out
+
+    def finish(session_id: str, result: RunResult, used_tools: bool) -> ChatOut:
+        store: Store = app.state.store
+        if result.status == "waiting_for_approval":
+            store.save_pending(session_id, result.run_id, result.approval)
+            text = (f"Before I do that, I need your OK. I want to run:\n{result.approval['summary']}\n"
+                    "Approve or deny?")
+            return ChatOut(reply=text, emotion="concerned", session_id=session_id, used_tools=True,
+                           pending_action=PendingAction(run_id=result.run_id,
+                                                        summary=result.approval["summary"]))
+        text, emotion = parse_reply(result.output)
+        msg_id = store.add_message(session_id, "assistant", text or "...", emotion)
+        return ChatOut(reply=text or "...", emotion=emotion, session_id=session_id,
+                       message_id=msg_id, used_tools=used_tools)
 
     @app.get("/health")
     def health():
+        h = app.state.hermes
         return {"status": "ok", "model": cfg.model_name, "ollama": app.state.llm.ping(),
-                "think": cfg.think, "emotions": list(EMOTIONS)}
+                "think": cfg.think, "tools_enabled": cfg.agent_enabled,
+                "hermes": (h.ping() if h else None), "emotions": list(EMOTIONS)}
 
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
         store: Store = app.state.store
-        history = store.recent_messages(body.session_id, cfg.history_messages)
-        facts = [f["fact"] for f in store.list_facts()]
-        messages = [{"role": "system",
-                     "content": build_system_prompt(cfg.persona_name, cfg.user_name, facts)}]
-        for m in history:
-            content = m["content"]
-            if m["role"] == "assistant":  # show the model its own tag format
-                content = f"[emotion: {m['emotion'] or 'neutral'}]\n{content}"
-            messages.append({"role": m["role"], "content": content})
-        messages.append({"role": "user", "content": body.message})
+        use_tools = cfg.agent_enabled if body.use_tools is None else body.use_tools
+        if store.list_pending(body.session_id):
+            raise HTTPException(409, "An action is waiting for approval: POST /chat/confirm first "
+                                     "(GET /pending lists it).")
+        history = history_for_model(body.session_id)
 
+        if use_tools:
+            if app.state.hermes is None:
+                raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
+            try:
+                result = await run_in_threadpool(app.state.hermes.start, body.message, system_prompt(),
+                                                 history)
+            except HermesError as e:
+                raise HTTPException(502, str(e))
+            store.add_message(body.session_id, "user", body.message)
+            return finish(body.session_id, result, used_tools=True)
+
+        messages = [{"role": "system", "content": system_prompt()}, *history,
+                    {"role": "user", "content": body.message}]
         try:
             result = await run_in_threadpool(app.state.llm.chat, messages)
         except LLMError as e:
-            raise HTTPException(status_code=502, detail=str(e))
-
+            raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
-        if not text:
-            text = "..."
         store.add_message(body.session_id, "user", body.message)
-        msg_id = store.add_message(body.session_id, "assistant", text, emotion, result.reasoning)
-        return ChatOut(reply=text, emotion=emotion, session_id=body.session_id, message_id=msg_id)
+        msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
+        return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id)
+
+    @app.get("/pending")
+    def pending(session_id: str = "default"):
+        return {"pending": [{"run_id": p["run_id"], "summary": p["summary"], "created_at": p["created_at"]}
+                            for p in app.state.store.list_pending(session_id)]}
+
+    @app.post("/chat/confirm", response_model=ChatOut)
+    async def confirm(body: ConfirmIn):
+        store: Store = app.state.store
+        p = store.get_pending(body.run_id)
+        if not p:
+            raise HTTPException(404, "No pending action with that run_id")
+        if app.state.hermes is None:
+            raise HTTPException(503, "Hermes is not configured")
+        approval = {"request_id": p["request_id"], "execution_generation": p["generation"]}
+        try:
+            result = await run_in_threadpool(app.state.hermes.approve, body.run_id, approval, body.approve)
+        except HermesError as e:
+            store.delete_pending(body.run_id)  # Hermes fails closed (denies) on timeout
+            raise HTTPException(502, str(e))
+        store.delete_pending(body.run_id)
+        return finish(p["session_id"], result, used_tools=True)
 
     @app.get("/history")
     def history(session_id: str = "default", limit: int = 50):

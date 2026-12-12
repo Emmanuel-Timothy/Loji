@@ -15,6 +15,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+CREATE TABLE IF NOT EXISTS pending_actions (
+    run_id      TEXT    PRIMARY KEY,
+    session_id  TEXT    NOT NULL,
+    request_id  TEXT    NOT NULL,
+    generation  INTEGER,
+    summary     TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS facts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     fact        TEXT    NOT NULL UNIQUE,
@@ -58,6 +66,28 @@ class Store:
         cur = self.conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
         self.conn.commit()
         return cur.rowcount
+
+    # pending approvals (Hermes runs parked on a dangerous action)
+    def save_pending(self, session_id: str, run_id: str, approval: dict) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO pending_actions (run_id, session_id, request_id, generation, summary) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (run_id, session_id, str(approval["request_id"]), approval.get("execution_generation"),
+             approval["summary"]),
+        )
+        self.conn.commit()
+
+    def get_pending(self, run_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM pending_actions WHERE run_id = ?", (run_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_pending(self, session_id: str) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM pending_actions WHERE session_id = ? ORDER BY created_at", (session_id,))]
+
+    def delete_pending(self, run_id: str) -> None:
+        self.conn.execute("DELETE FROM pending_actions WHERE run_id = ?", (run_id,))
+        self.conn.commit()
 
     # facts
     def add_fact(self, fact: str) -> int:
