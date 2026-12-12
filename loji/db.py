@@ -1,0 +1,76 @@
+"""SQLite storage: chat history and long-term facts."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT    NOT NULL,
+    role        TEXT    NOT NULL CHECK (role IN ('user', 'assistant')),
+    content     TEXT    NOT NULL,
+    emotion     TEXT,
+    reasoning   TEXT,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+CREATE TABLE IF NOT EXISTS facts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    fact        TEXT    NOT NULL UNIQUE,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+
+class Store:
+    def __init__(self, path: Path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    # history
+    def add_message(self, session_id: str, role: str, content: str,
+                    emotion: str | None = None, reasoning: str | None = None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO messages (session_id, role, content, emotion, reasoning) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, content, emotion, reasoning),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def recent_messages(self, session_id: str, limit: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT id, role, content, emotion, created_at FROM messages "
+            "WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+            (session_id, limit),
+        ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def clear_session(self, session_id: str) -> int:
+        cur = self.conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+        self.conn.commit()
+        return cur.rowcount
+
+    # facts
+    def add_fact(self, fact: str) -> int:
+        cur = self.conn.execute("INSERT OR IGNORE INTO facts (fact) VALUES (?)", (fact.strip(),))
+        self.conn.commit()
+        if cur.lastrowid and cur.rowcount:
+            return cur.lastrowid
+        return self.conn.execute("SELECT id FROM facts WHERE fact = ?", (fact.strip(),)).fetchone()[0]
+
+    def list_facts(self) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT id, fact, created_at FROM facts ORDER BY id")]
+
+    def delete_fact(self, fact_id: int) -> bool:
+        cur = self.conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
+        self.conn.commit()
+        return cur.rowcount > 0

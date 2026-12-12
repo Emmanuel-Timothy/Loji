@@ -1,1 +1,63 @@
 # Loji
+
+Personal offline assistant. Core = FastAPI on localhost, model served by Ollama.
+Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
+
+## Status
+- M1 model runs locally: done (qwen3:8b, 100% GPU)
+- M2 core API + SQLite history + persona: this commit
+
+## Layout
+| File | What |
+|---|---|
+| `config.yaml` | model name, Ollama host, think on/off, context size, port, DB path |
+| `loji/persona.py` | system prompt, emotion list, tag parsing |
+| `loji/db.py` | SQLite: `messages` (history) and `facts` (long-term memory) |
+| `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
+| `loji/server.py` | FastAPI app |
+| `tests/` | offline tests, Ollama mocked |
+
+## API
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/health` | | model, Ollama reachable, emotions |
+| POST | `/chat` | `{"message": "...", "session_id": "default"}` | `{"reply", "emotion", "session_id", "message_id"}` |
+| GET | `/history` | `?session_id=default&limit=50` | stored messages |
+| DELETE | `/history` | `?session_id=default` | clears one session |
+| GET/POST | `/facts` | `{"fact": "..."}` | long-term facts (injected into the system prompt) |
+| DELETE | `/facts/{id}` | | |
+
+Emotions: `neutral happy excited thinking curious concerned sad surprised confused`.
+The model writes `[emotion: X]` first; the server strips it and returns `emotion` separately.
+
+## Setup (Windows PowerShell)
+```powershell
+git clone https://github.com/Emmanuel-Timothy/Loji.git
+cd Loji
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m loji          # serves http://127.0.0.1:8765
+```
+
+## Verify M2 (second PowerShell window)
+```powershell
+irm http://127.0.0.1:8765/health
+irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json" -Body '{"message":"Hi Loji, my favourite CTF category is forensics. Remember that."}'
+# stop the server (Ctrl+C in window 1), start it again: .\.venv\Scripts\python.exe -m loji
+irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json" -Body '{"message":"Apa kategori CTF favoritku?"}'
+(irm http://127.0.0.1:8765/history).messages | Format-Table role, emotion, content -Wrap
+```
+Pass = after restart she answers "forensics" (in Indonesian) and `/history` shows both turns.
+
+Chinese from PowerShell 5.1 needs UTF-8 bytes:
+```powershell
+$b = [Text.Encoding]::UTF8.GetBytes('{"message":"你好，你是谁？"}')
+irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json; charset=utf-8" -Body $b
+```
+
+## Notes
+- `think: false` in `config.yaml` turns off Qwen3 reasoning (faster). When on, reasoning is stored in the DB, never shown.
+- `num_ctx: 8192` raises Ollama's 4096 default. Check `ollama ps` stays under ~7 GB; lower to 4096 if not.
+- `.env` and `data/` are git-ignored.
