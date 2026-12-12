@@ -7,17 +7,40 @@ from __future__ import annotations
 
 import re
 
-EMOTIONS = (
-    "neutral",
-    "happy",
-    "excited",
-    "thinking",
-    "curious",
-    "concerned",
-    "sad",
-    "surprised",
-    "confused",
-)
+# Emotions the model may pick. Shared with the avatar (clients/avatar/expressions.py).
+# "warm" replaces the old avatar's "Love": kind and caring, never romantic.
+EMOTION_HINTS = {
+    "neutral": "",
+    "happy": "",
+    "excited": "",
+    "warm": "kind, caring; never romantic",
+    "playful": "teasing, joking",
+    "curious": "",
+    "thinking": "",
+    "confused": "",
+    "surprised": "",
+    "concerned": "worried for someone",
+    "sad": "",
+    "annoyed": "mildly irritated, never hostile",
+    "flustered": "embarrassed",
+    "shy": "",
+    "sleepy": "",
+    "bored": "",
+    "scared": "",
+}
+EMOTIONS = tuple(EMOTION_HINTS)
+
+# Words the model sometimes writes instead; mapped onto EMOTIONS.
+EMOTION_ALIASES = {
+    "love": "warm", "fond": "warm", "caring": "warm", "affectionate": "warm", "kind": "warm",
+    "joy": "happy", "glad": "happy", "cheerful": "happy",
+    "teasing": "playful", "smug": "playful", "mischievous": "playful",
+    "worried": "concerned", "anxious": "concerned", "nervous": "concerned",
+    "angry": "annoyed", "mad": "annoyed", "frustrated": "annoyed", "irritated": "annoyed",
+    "embarrassed": "flustered", "tired": "sleepy", "afraid": "scared", "fearful": "scared",
+    "shocked": "surprised", "puzzled": "confused", "unhappy": "sad",
+    "idle": "neutral", "calm": "neutral",
+}
 DEFAULT_EMOTION = "neutral"
 
 SYSTEM_PROMPT = """You are {name}, a personal AI assistant running offline on {user}'s own Windows PC.
@@ -38,7 +61,7 @@ Language:
 Emotion tag (required):
 - Begin EVERY reply with exactly one tag on its own line: [emotion: X]
 - X is one of: {emotions}
-- Pick the emotion that fits your reply. The tag is read by your avatar and hidden from {user}.
+- Pick the emotion that fits your reply; vary it naturally. The tag is read by your avatar and hidden from {user}.
 - Example:
 [emotion: happy]
 Good morning! What are we working on today?
@@ -48,13 +71,25 @@ _TAG_RE = re.compile(r"\[\s*emotion\s*[:=]\s*([A-Za-z_\-]+)\s*\]", re.IGNORECASE
 _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
+def _emotion_list() -> str:
+    return ", ".join(f"{e} ({h})" if h else e for e, h in EMOTION_HINTS.items())
+
+
+def normalize_emotion(name: str | None) -> str:
+    """Map any tag word to one of EMOTIONS (unknown -> neutral)."""
+    key = (name or "").strip().lower()
+    if key in EMOTION_HINTS:
+        return key
+    return EMOTION_ALIASES.get(key, DEFAULT_EMOTION)
+
+
 def build_system_prompt(name: str, user: str, facts: list[str] | None = None) -> str:
     facts_block = ""
     if facts:
         lines = "\n".join(f"- {f}" for f in facts)
         facts_block = f"\nThings you know about {user} (long-term memory):\n{lines}\n"
     return SYSTEM_PROMPT.format(
-        name=name, user=user, emotions=", ".join(EMOTIONS), facts=facts_block
+        name=name, user=user, emotions=_emotion_list(), facts=facts_block
     )
 
 
@@ -64,8 +99,6 @@ def parse_reply(raw: str) -> tuple[str, str]:
     emotion = DEFAULT_EMOTION
     match = _TAG_RE.search(text)
     if match:
-        candidate = match.group(1).lower()
-        if candidate in EMOTIONS:
-            emotion = candidate
+        emotion = normalize_emotion(match.group(1))
     text = _TAG_RE.sub("", text).strip()
     return text, emotion

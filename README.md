@@ -6,7 +6,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 ## Status
 - M1 model runs locally: done (qwen3:8b, 100% GPU)
 - M2 core API + SQLite history + persona: done
-- M3 tools via Hermes Agent (web search, system info, confirm step): this commit, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- M3 tools via Hermes Agent (web search, system info, confirm step): done, setup in [docs/hermes-setup.md](docs/hermes-setup.md)
+- M4 avatar window reading emotions from `/chat`: this commit, see [docs/avatar.md](docs/avatar.md)
 
 ## Layout
 | File | What |
@@ -18,6 +19,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
+| `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
+| `clients/avatar/renderers/` | swappable art: `face` (drawn), `sprites` (image per emotion) |
 | `tests/` | offline tests, Ollama mocked |
 
 ## API
@@ -32,7 +35,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | GET/POST | `/facts` | `{"fact": "..."}` | long-term facts (injected into the system prompt) |
 | DELETE | `/facts/{id}` | | |
 
-Emotions: `neutral happy excited thinking curious concerned sad surprised confused`.
+Emotions: `neutral happy excited warm playful curious thinking confused surprised concerned sad annoyed flustered shy sleepy bored scared`.
 The model writes `[emotion: X]` first; the server strips it and returns `emotion` separately.
 
 ## Setup (Windows PowerShell)
@@ -61,6 +64,12 @@ Chinese from PowerShell 5.1 needs UTF-8 bytes:
 $b = [Text.Encoding]::UTF8.GetBytes('{"message":"你好，你是谁？"}')
 irm http://127.0.0.1:8765/chat -Method Post -ContentType "application/json; charset=utf-8" -Body $b
 ```
+
+## Avatar (M4)
+```powershell
+.\.venv\Scripts\python.exe -m clients.avatar      # core must be running
+```
+F1 opens the emotion test panel. Details, sprite packs and the renderer interface: [docs/avatar.md](docs/avatar.md).
 
 ## Tools (M3)
 `agent.enabled` in `config.yaml` switches tools on (Hermes) or off (plain Ollama, no internet).
