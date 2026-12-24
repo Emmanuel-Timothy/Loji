@@ -94,5 +94,5 @@ until `POST /chat/confirm`. New messages in that session get HTTP 409 until it i
 
 ## Notes
 - `think: false` in `config.yaml` turns off Qwen3 reasoning (faster). When on, reasoning is stored in the DB, never shown.
-- `num_ctx: 16384` must match `OLLAMA_CONTEXT_LENGTH` (see docs/hermes-setup.md). Check `ollama ps` shows 100% GPU.
+- `num_ctx: 16384` must match the `qwen3-loji-agent` tag that Hermes uses (see docs/hermes-setup.md). Check `ollama ps` shows 100% GPU.
 - `.env` and `data/` are git-ignored.

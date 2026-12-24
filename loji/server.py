@@ -8,6 +8,8 @@ Two backends:
 """
 from __future__ import annotations
 
+import datetime as _dt
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -16,9 +18,11 @@ from pydantic import BaseModel, Field
 
 from .config import Config, load_config
 from .db import Store
-from .hermes import HermesClient, HermesError, RunResult
+from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient
-from .persona import EMOTIONS, build_system_prompt, parse_reply
+from .persona import EMOTIONS, TOOLS_REMINDER, build_system_prompt, parse_reply
+
+log = logging.getLogger("uvicorn.error")
 
 
 class ChatIn(BaseModel):
@@ -71,9 +75,10 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
     app = FastAPI(title="Loji core", version="0.3.0", lifespan=lifespan)
 
-    def system_prompt() -> str:
+    def system_prompt(tools: bool = False) -> str:
         facts = [f["fact"] for f in app.state.store.list_facts()]
-        return build_system_prompt(cfg.persona_name, cfg.user_name, facts)
+        return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
+                                   f"{_dt.date.today():%A, %d %B %Y}" if tools else None)
 
     def history_for_model(session_id: str) -> list[dict]:
         out = []
@@ -118,12 +123,17 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             try:
-                result = await run_in_threadpool(app.state.hermes.start, body.message, system_prompt(),
+                result = await run_in_threadpool(app.state.hermes.start,
+                                                 body.message + TOOLS_REMINDER.format(user=cfg.user_name),
+                                                 system_prompt(tools=True),
                                                  history)
+            except HermesUnavailable as e:
+                log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:
                 raise HTTPException(502, str(e))
-            store.add_message(body.session_id, "user", body.message)
-            return finish(body.session_id, result, used_tools=True)
+            else:
+                store.add_message(body.session_id, "user", body.message)
+                return finish(body.session_id, result, used_tools=True)
 
         messages = [{"role": "system", "content": system_prompt()}, *history,
                     {"role": "user", "content": body.message}]
