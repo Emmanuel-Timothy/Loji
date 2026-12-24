@@ -48,7 +48,7 @@ def test_system_prompt_rules():
     assert "never sexual" in p and "Indonesian" in p and "Chinese" in p
     assert "Likes CTFs" in p and "[emotion: X]" in p
     assert "warm (kind, caring, affectionate)" in p
-    assert "never at Timothy" in p and "{user}" not in p
+    assert "never at the user" in p and "{user}" not in p
 
 
 def test_conversation_survives_restart(tmp_path):

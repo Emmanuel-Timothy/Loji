@@ -30,10 +30,10 @@ EMOTION_HINTS = {
     "jealous": "dramatic, as a joke",
     "pouty": "sulking, wants attention",
     "smug": "teasing and pleased with yourself",
-    "proud": "of {user} or of good work",
+    "proud": "of the user or of good work",
     "laughing": "something is really funny",
     "crying": "very sad, or dramatic as a joke",
-    "angry": "at a problem or something unfair, never at {user}",
+    "angry": "at a problem or something unfair, never at the user",
     "amazed": "awe, very impressed",
     "determined": "ready to tackle something hard",
     "skeptical": "doubtful, not convinced",
@@ -89,8 +89,8 @@ _TAG_RE = re.compile(r"\[\s*emotion\s*[:=]\s*([A-Za-z_\-]+)\s*\]", re.IGNORECASE
 _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
-def _emotion_list(user: str) -> str:
-    return ", ".join(f"{e} ({h.format(user=user)})" if h else e for e, h in EMOTION_HINTS.items())
+def _emotion_list() -> str:
+    return ", ".join(f"{e} ({h})" if h else e for e, h in EMOTION_HINTS.items())
 
 
 def normalize_emotion(name: str | None) -> str:
@@ -107,7 +107,7 @@ def build_system_prompt(name: str, user: str, facts: list[str] | None = None) ->
         lines = "\n".join(f"- {f}" for f in facts)
         facts_block = f"\nThings you know about {user} (long-term memory):\n{lines}\n"
     return SYSTEM_PROMPT.format(
-        name=name, user=user, emotions=_emotion_list(user), facts=facts_block
+        name=name, user=user, emotions=_emotion_list(), facts=facts_block
     )
 
 
