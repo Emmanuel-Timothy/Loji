@@ -28,11 +28,17 @@ class Expression:
     mouth_width: float = 1.0
     mouth_open: float = 0.0
     mouth_wavy: float = 0.0
+    mouth_skew: float = 0.0    # + right corner pulled up (smirk)
+    mouth_teeth: float = 0.0   # 0..1 of the open mouth filled with teeth
+    puff: float = 0.0          # puffed cheeks
     blush: float = 0.0
     ring: Color = (80, 200, 220)   # halo colour
     bob_speed: float = 1.0
     bob_amp: float = 1.0
-    extras: tuple[str, ...] = ()   # sparkle question exclaim dots sweat tear vein zzz x_eyes
+    extras: tuple[str, ...] = ()   # drawn by the renderer:
+    #   around the head: sparkle question exclaim dots sweat vein zzz hearts steam flames sigh
+    #   on the face:     tear tears gloom
+    #   instead of eyes: x_eyes squint_eyes rest_eyes heart_eyes star_eyes
 
 
 NUMERIC = tuple(f.name for f in fields(Expression) if f.name not in ("ring", "extras"))
@@ -73,6 +79,41 @@ EXPRESSIONS: dict[str, Expression] = {
                mouth_width=0.6, ring=(140, 140, 140), bob_speed=0.5),
     "scared": E(eye_open=1.25, brow_y=0.7, brow_tilt=-1.0, mouth_curve=-0.4, mouth_open=0.35,
                 mouth_wavy=0.7, ring=(170, 140, 255), bob_speed=5.0, bob_amp=0.6, extras=("sweat",)),
+    "love": E(eye_open=1.1, brow_y=0.5, brow_tilt=-0.2, mouth_curve=0.95, mouth_width=0.9,
+              mouth_open=0.45, blush=0.9, ring=(255, 95, 150), bob_speed=1.6, bob_amp=1.4,
+              extras=("heart_eyes", "hearts")),
+    "jealous": E(lid_drop=0.42, lid_tilt=0.35, look_x=0.85, brow_y=-0.1, brow_tilt=0.7,
+                 mouth_curve=-0.4, mouth_width=0.5, mouth_skew=-0.3, blush=0.45,
+                 ring=(110, 190, 90), bob_speed=0.8, extras=("gloom",)),
+    "pouty": E(lid_drop=0.2, lid_tilt=-0.15, look_x=-0.55, look_y=0.25, brow_y=-0.05, brow_tilt=0.45,
+               mouth_curve=-0.8, mouth_width=0.36, blush=0.65, puff=1.0, ring=(255, 140, 120),
+               extras=("steam",)),
+    "smug": E(lid_drop=0.42, look_x=0.35, brow_y=0.15, brow_asym=0.75, mouth_curve=0.55,
+              mouth_width=0.8, mouth_skew=0.9, blush=0.15, ring=(200, 110, 230), bob_speed=0.8),
+    "proud": E(brow_y=0.55, brow_tilt=0.15, mouth_curve=0.95, mouth_width=1.05, blush=0.35,
+               ring=(255, 205, 70), bob_speed=0.9, bob_amp=1.4, extras=("rest_eyes", "sparkle")),
+    "laughing": E(brow_y=0.5, mouth_curve=0.9, mouth_width=1.2, mouth_open=1.15, mouth_teeth=0.28,
+                  blush=0.5, ring=(255, 190, 50), bob_speed=6.0, bob_amp=1.2,
+                  extras=("squint_eyes", "tear")),
+    "crying": E(eye_open=1.05, lid_tilt=-0.5, lid_drop=0.1, brow_y=0.25, brow_tilt=-1.1,
+                mouth_curve=-0.9, mouth_width=0.95, mouth_open=0.5, mouth_wavy=0.35, blush=0.45,
+                ring=(70, 140, 255), bob_speed=3.5, bob_amp=0.5, extras=("tears",)),
+    "angry": E(lid_drop=0.25, lid_tilt=0.75, brow_y=-0.5, brow_tilt=1.35, mouth_curve=-0.55,
+               mouth_width=0.95, mouth_open=0.5, mouth_teeth=1.0, blush=0.35, ring=(255, 50, 40),
+               bob_speed=5.0, bob_amp=0.5, extras=("vein", "steam")),
+    "amazed": E(eye_open=1.25, brow_y=0.95, mouth_curve=0.35, mouth_width=0.62, mouth_open=1.0,
+                blush=0.4, ring=(120, 235, 255), bob_speed=1.8, extras=("star_eyes", "sparkle")),
+    "determined": E(lid_drop=0.12, lid_tilt=0.5, brow_y=-0.3, brow_tilt=1.0, mouth_curve=0.4,
+                    mouth_width=0.75, mouth_skew=0.25, ring=(255, 110, 30), bob_speed=1.3,
+                    extras=("flames",)),
+    "skeptical": E(lid_drop=0.4, look_x=-0.35, brow_asym=1.1, brow_tilt=0.15, mouth_curve=-0.1,
+                   mouth_width=0.65, mouth_skew=-0.55, ring=(170, 175, 120), bob_speed=0.7),
+    "relieved": E(brow_y=0.35, brow_tilt=-0.55, mouth_curve=0.5, mouth_width=0.6, mouth_open=0.2,
+                  blush=0.25, ring=(130, 225, 190), bob_speed=0.6, bob_amp=1.6,
+                  extras=("rest_eyes", "sigh")),
+    "nervous": E(eye_open=0.95, look_x=-0.45, look_y=0.15, brow_y=0.35, brow_tilt=-0.7,
+                 mouth_curve=0.25, mouth_width=0.95, mouth_open=0.42, mouth_teeth=1.0, blush=0.3,
+                 ring=(160, 200, 230), bob_speed=3.2, bob_amp=0.5, extras=("sweat",)),
 }
 ERROR = E(brow_tilt=-0.5, mouth_curve=-0.3, mouth_wavy=0.8, mouth_width=0.6, ring=(220, 60, 60),
           extras=("x_eyes",))

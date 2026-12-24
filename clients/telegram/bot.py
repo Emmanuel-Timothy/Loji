@@ -31,7 +31,9 @@ EMOJI = {
     "neutral": "🙂", "happy": "😊", "excited": "🤩", "warm": "☺️", "playful": "😜",
     "curious": "🧐", "thinking": "🤔", "confused": "😕", "surprised": "😮", "concerned": "😟",
     "sad": "😢", "annoyed": "😤", "flustered": "😳", "shy": "🙈", "sleepy": "😴",
-    "bored": "🥱", "scared": "😨",
+    "bored": "🥱", "scared": "😨", "love": "😍", "jealous": "😒", "pouty": "🥺", "smug": "😏",
+    "proud": "😌", "laughing": "😂", "crying": "😭", "angry": "😠", "amazed": "🤯",
+    "determined": "💪", "skeptical": "🤨", "relieved": "😮‍💨", "nervous": "😬",
 }
 MAX_LEN = 4000  # Telegram limit is 4096 chars per message
 COMMANDS = [

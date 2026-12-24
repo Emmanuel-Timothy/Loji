@@ -49,7 +49,7 @@ def test_parse_rejects_bad_header():
 
 @pytest.mark.parametrize("text,expected", [
     ("### en x\nU: hi\nL(happy): You look sexy.", "persona boundary"),
-    ("### en x\nU: hi\nL(love): Hello", "unknown emotion"),
+    ("### en x\nU: hi\nL(banana): Hello", "unknown emotion"),
     ("### zh x\nU: 你好\nL(happy): Hello", "does not look like"),
     ("### en x\nU: hi\nL(happy): a\n### en x\nU: Hi!\nL(happy): b", "duplicate"),
     ("### en x\nU: hi", "alternate"),

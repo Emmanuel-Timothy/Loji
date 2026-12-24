@@ -23,7 +23,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
-| `clients/avatar/renderers/` | swappable art: `face` (drawn), `sprites` (image per emotion) |
+| `clients/avatar/renderers/` | swappable art: `anime` and `redline` (F2 switches), `face` (simple), `sprites` (image per emotion) |
 | `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
 | `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
 | `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |

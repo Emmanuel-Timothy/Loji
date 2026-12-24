@@ -42,7 +42,7 @@ avatar:
   # Tkinter avatar client: python -m clients.avatar
   core_url: http://127.0.0.1:8765
   session_id: default         # same conversation as plain /chat calls
-  renderer: face              # face (drawn) | sprites (one image per emotion, see docs/avatar.md)
+  renderer: anime             # anime (colour) | redline (red on black) | face (simple) | sprites, see docs/avatar.md
   sprite_dir: assets/avatar/default
   use_tools: null             # null = follow agent.enabled
   topmost: false              # keep window above others (Ctrl+T toggles)
