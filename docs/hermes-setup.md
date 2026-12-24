@@ -16,7 +16,7 @@ Hermes docs: <https://hermesagent.com/docs/user-guide/features/api-server>
 Checked against Hermes Agent 1.1.0 on Windows 11, RTX 5070 Ti Laptop (12 GB).
 
 ## Every day
-Two PowerShell windows, Hermes first:
+`Loji.cmd` starts both ([control.md](control.md)). By hand, two PowerShell windows, Hermes first:
 ```powershell
 hermes gateway
 ```
@@ -25,7 +25,7 @@ hermes gateway
 ```
 If Hermes isn't running, Loji still answers, just without internet or PC status
 (`used_tools: false` in the reply, and a warning in Loji's window).
-To turn the internet off: `agent.enabled: false` in `config.yaml` and restart Loji,
+To turn the internet off: untick the switch in the control window (applies right away),
 or send `use_tools: false` with one message.
 
 Tool turns use Qwen3's thinking mode, so expect about 4 s for small talk and

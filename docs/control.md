@@ -1,0 +1,27 @@
+# Control window
+
+Double-click `Loji.cmd` in the Loji folder. **Add desktop shortcut** puts a Loji icon on the desktop
+that opens the same window. Opening it twice brings the first window to the front.
+
+| Part | What the window runs | Running means |
+|---|---|---|
+| Model (Ollama) | `ollama serve` | Ollama answers on its port |
+| Web search and PC status (Hermes) | `hermes gateway` | Hermes answers on its port |
+| Loji core | `python -m loji` | the core answers `/health` |
+| Chat window | `python -m clients.avatar` | the process exists |
+| Telegram bot | `python -m clients.telegram` | the process exists |
+
+- **Start Loji** starts everything that is set up, in the right order. Hermes is skipped while the
+  internet switch is off, Telegram while `.env` has no token and user ID.
+- Parts started in a terminal are recognised and never started twice. Their Stop button works too.
+- **Stop Loji** stops every part and frees the GPU memory. Ollama itself keeps running if this
+  window didn't start it.
+- **Let Loji use the internet and check this PC**: when off, no message uses Hermes, whatever the
+  client asks for (including `/tools on` in Telegram). It applies from the next message and is
+  remembered in `data/switches.json`.
+- Closing the window asks whether to stop Loji or leave it running.
+- **Log** shows a part's output since the window last started it (`data/logs/`). A part started in a
+  terminal logs to that terminal.
+
+"Model is resting" is normal: Ollama unloads the model after 5 idle minutes, and the next reply
+waits for it to load.
