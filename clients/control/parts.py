@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -206,7 +207,9 @@ class Parts:
             self.procs.pop(key, None)
             self.phase.pop(key, None)
             if code:
-                self.errors[key] = last_line(self.log_path(key)) or f"Stopped with code {code}"
+                self.errors[key] = last_line(self.log_path(key)) or (
+                    "Another program closed it. Press Start to open it again." if code == signal.SIGTERM
+                    else f"Stopped with code {code}")
         elif phase == STARTING:
             if time.monotonic() - since < START_LIMIT[key]:
                 return Status(STARTING, "Starting")
