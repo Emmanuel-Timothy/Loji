@@ -21,6 +21,7 @@ from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient
 from .persona import EMOTIONS, TOOLS_REMINDER, build_system_prompt, parse_reply
+from .switches import read_tools_switch
 
 log = logging.getLogger("uvicorn.error")
 
@@ -28,7 +29,7 @@ log = logging.getLogger("uvicorn.error")
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     session_id: str = Field(default="default", min_length=1, max_length=100)
-    use_tools: bool | None = None   # None = config agent.enabled
+    use_tools: bool | None = None   # None = the switch, else config agent.enabled
 
 
 class PendingAction(BaseModel):
@@ -75,6 +76,13 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
     app = FastAPI(title="Loji core", version="0.3.0", lifespan=lifespan)
 
+    def tools_on(requested: bool | None = None) -> bool:
+        switch = read_tools_switch(cfg.db_path)
+        if switch is False:  # the off switch beats what a client asks for
+            return False
+        default = cfg.agent_enabled if switch is None else switch
+        return default if requested is None else requested
+
     def system_prompt(tools: bool = False) -> str:
         facts = [f["fact"] for f in app.state.store.list_facts()]
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
@@ -107,13 +115,13 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
     def health():
         h = app.state.hermes
         return {"status": "ok", "model": cfg.model_name, "ollama": app.state.llm.ping(),
-                "think": cfg.think, "tools_enabled": cfg.agent_enabled,
+                "think": cfg.think, "tools_enabled": tools_on(),
                 "hermes": (h.ping() if h else None), "emotions": list(EMOTIONS)}
 
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
         store: Store = app.state.store
-        use_tools = cfg.agent_enabled if body.use_tools is None else body.use_tools
+        use_tools = tools_on(body.use_tools)
         if store.list_pending(body.session_id):
             raise HTTPException(409, "An action is waiting for approval: POST /chat/confirm first "
                                      "(GET /pending lists it).")

@@ -1,0 +1,353 @@
+"""Control window: one place to start, stop and watch all of Loji.
+
+All checks and actions run on worker threads; results come back through a
+queue, so the window never freezes while something starts.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import traceback
+from pathlib import Path
+from tkinter import font as tkfont
+from tkinter import messagebox
+
+from clients.avatar.renderers.face import FaceRenderer
+
+from .parts import (FAILED, NO_WINDOW, OFF, ORDER, ROOT, RUNNING, SETUP, STARTING, STOPPING, TITLES, PartError,
+                    Parts, Status, tail)
+
+WINDOW_TITLE = "Loji control"
+BG, PANEL, LINE, FG, DIM = "#1e1e1e", "#262626", "#383838", "#e6e6e6", "#a0a0a0"
+OK, WARN, ERR = "#5fd38d", "#ffd27a", "#ff7b72"
+BUTTON, BUTTON_HOVER = "#3a3a3a", "#4a4a4a"
+COLORS = {RUNNING: OK, STARTING: WARN, STOPPING: WARN, FAILED: ERR, OFF: "#6a6a6a", SETUP: "#6a6a6a"}
+ICON = ROOT / "assets" / "loji.ico"
+
+
+def summary(st: dict[str, Status]) -> tuple[str, str]:
+    """(headline, face emotion) for the whole of Loji."""
+    states = {k: s.state for k, s in st.items()}
+    if any(v == STOPPING for v in states.values()):
+        return "Stopping", "sleepy"
+    starting = [k for k, v in states.items() if v == STARTING]
+    if starting:
+        return f"Starting {TITLES[starting[0]]}", "thinking"
+    failed = [k for k, v in states.items() if v == FAILED]
+    if failed:
+        return f"{TITLES[failed[0]]} has a problem", "concerned"
+    if states["core"] == RUNNING and states["ollama"] == RUNNING:
+        return "Loji is on", "happy"
+    if states["core"] == RUNNING:
+        return "Loji is on, but the model is off", "concerned"
+    return "Loji is off", "sleepy"
+
+
+class ControlApp:
+    def __init__(self, root: tk.Tk, parts: Parts, poll: bool = True):
+        self.root, self.parts = root, parts
+        self.results: queue.Queue = queue.Queue()
+        self.status: dict[str, Status] = {}
+        self.busy = 0
+        self.stopping_all = False
+        self.closed = threading.Event()
+        self.look_now = threading.Event()
+        self.px = lambda n: round(n * root.winfo_fpixels("1i") / 96)
+        self.last_tick = time.monotonic()
+        self._build()
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.after(50, self._loop)
+        if poll:
+            threading.Thread(target=self._watch, daemon=True).start()
+
+    # -- UI --------------------------------------------------------------------
+    def _button(self, master, text: str, command, width: int = 8, bg: str = BUTTON, fg: str = FG) -> tk.Button:
+        b = tk.Button(master, text=text, command=command, width=width, bg=bg, fg=fg, relief="flat", bd=0,
+                      activebackground=BUTTON_HOVER, activeforeground=FG, disabledforeground="#777777",
+                      font=self.font, pady=self.px(4), cursor="hand2", highlightthickness=1,
+                      highlightbackground=bg, highlightcolor=FG)
+        return b
+
+    def _build(self) -> None:
+        r, px = self.root, self.px
+        r.title(WINDOW_TITLE)
+        r.configure(bg=BG)
+        r.resizable(False, False)
+        if ICON.exists() and os.name == "nt":
+            r.iconbitmap(default=str(ICON))
+        base = tkfont.nametofont("TkDefaultFont").actual("family")
+        self.font, small = (base, 10), (base, 9)
+
+        head = tk.Frame(r, bg=BG)
+        head.pack(fill="x", padx=px(20), pady=(px(16), px(12)))
+        self.face = FaceRenderer(head, px(104), px(104), bg=BG)
+        self.face.widget.pack(side="left")
+        self.face.set_emotion("sleepy")
+        text = tk.Frame(head, bg=BG)
+        text.pack(side="left", fill="x", expand=True, padx=(px(14), 0))
+        self.headline = tk.Label(text, text="Checking what's running", bg=BG, fg=FG, font=(base, 14, "bold"),
+                                 anchor="w", justify="left", wraplength=px(290))
+        self.headline.pack(fill="x")
+        self.main_btn = self._button(text, "Start Loji", self.toggle_all, width=14, bg="#2f6f4a", fg="#ffffff")
+        self.main_btn.pack(anchor="w", pady=(px(8), 0))
+
+        box = tk.Frame(r, bg=PANEL)
+        box.pack(fill="x", padx=px(20))
+        self.rows: dict[str, dict] = {}
+        for i, key in enumerate(ORDER):
+            if i:
+                tk.Frame(box, bg=LINE, height=1).pack(fill="x", padx=px(12))
+            row = tk.Frame(box, bg=PANEL)
+            row.pack(fill="x", padx=px(12), pady=px(9))
+            dot = tk.Label(row, text="●", bg=PANEL, fg=COLORS[OFF], font=(base, 12))
+            dot.pack(side="left", anchor="n")
+            btn = self._button(row, "Start", lambda k=key: self.toggle(k), width=6)
+            btn.pack(side="right", padx=(px(6), 0))
+            log = self._button(row, "Log", lambda k=key: self.show_log(k), width=4, bg=PANEL, fg=DIM)
+            log.pack(side="right", padx=(px(6), 0))
+            mid = tk.Frame(row, bg=PANEL)
+            mid.pack(side="left", fill="x", expand=True, padx=(px(8), 0))
+            tk.Label(mid, text=TITLES[key], bg=PANEL, fg=FG, font=self.font, anchor="w").pack(fill="x")
+            detail = tk.Label(mid, text="Checking", bg=PANEL, fg=DIM, font=small, anchor="w", justify="left",
+                              wraplength=px(275))
+            detail.pack(fill="x")
+            btn.configure(state="disabled")
+            self.rows[key] = {"dot": dot, "btn": btn, "log": log, "detail": detail}
+
+        net = tk.Frame(r, bg=BG)
+        net.pack(fill="x", padx=px(20), pady=(px(12), 0))
+        self.tools_var = tk.BooleanVar(value=self.parts.tools_on())
+        tk.Checkbutton(net, text="Let Loji use the internet and check this PC", variable=self.tools_var,
+                       command=self.set_tools, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
+                       activeforeground=FG, font=self.font, anchor="w", bd=0, highlightthickness=1,
+                       highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x")
+        tk.Label(net, text="Applies from the next message, in the chat window and on Telegram.", bg=BG, fg=DIM,
+                 font=small, anchor="w").pack(fill="x", padx=(px(22), 0))
+
+        foot = tk.Frame(r, bg=BG)
+        foot.pack(fill="x", padx=px(20), pady=(px(12), px(16)))
+        self.notice = tk.Label(foot, text="", bg=BG, fg=DIM, font=small, anchor="w", justify="left",
+                               wraplength=px(270))
+        self.notice.pack(side="left", fill="x", expand=True)
+        self._button(foot, "Add desktop shortcut", self.add_shortcut, width=20).pack(side="right")
+
+    def say(self, text: str, error: bool = False) -> None:
+        self.notice.configure(text=text, fg=ERR if error else DIM)
+
+    def show(self, st: dict[str, Status]) -> None:
+        self.status = st
+        for key, s in st.items():
+            row = self.rows[key]
+            row["dot"].configure(fg=COLORS[s.state])
+            row["detail"].configure(text=s.detail, fg=ERR if s.state == FAILED else DIM)
+            on = s.state in (RUNNING, STARTING)
+            row["btn"].configure(text="Stop" if on or s.state == STOPPING else "Start",
+                                 state="disabled" if s.state in (STOPPING, SETUP) or self.stopping_all else "normal")
+            row["log"].configure(state="normal" if self.parts.log_path(key).exists() else "disabled")
+        head, emotion = summary(st)
+        self.headline.configure(text=head)
+        self.face.set_state("thinking" if emotion == "thinking" else "idle")
+        self.face.set_emotion(emotion)
+        self.main_btn.configure(text="Stop Loji" if self.loji_on() else "Start Loji",
+                                bg=BUTTON if self.loji_on() else "#2f6f4a",
+                                state="disabled" if self.stopping_all else "normal")
+
+    def loji_on(self) -> bool:
+        core = self.status.get("core")
+        return self.busy > 0 or bool(core and core.state in (RUNNING, STARTING))
+
+    # -- actions ---------------------------------------------------------------
+    def _do(self, fn, *args, done=None, all_parts: bool = False) -> None:
+        self.say("")
+        self.busy += all_parts
+
+        def run():
+            error = ""
+            try:
+                fn(*args)
+            except PartError as e:
+                error = str(e)
+            except Exception as e:  # keep the window alive, but say what broke
+                traceback.print_exc()
+                error = f"{type(e).__name__}: {e}"
+
+            def finish():
+                self.busy -= all_parts
+                if error:
+                    self.say(error, error=True)
+                if done:
+                    done(error)
+                self.look_now.set()
+            self.results.put(finish)
+        threading.Thread(target=run, daemon=True).start()
+        self.look_now.set()
+
+    def toggle(self, key: str) -> None:
+        s = self.status.get(key)
+        if s and s.state in (RUNNING, STARTING):
+            self._do(self.parts.stop, key)
+        else:
+            self._do(self.parts.start, key)
+
+    def toggle_all(self) -> None:
+        if not self.loji_on():
+            self._do(self.parts.start_all, all_parts=True)
+            self.main_btn.configure(text="Stop Loji", bg=BUTTON)
+        else:
+            self.stop_all()
+
+    def stop_all(self, done=None) -> None:
+        self.stopping_all = True
+        self.main_btn.configure(state="disabled")
+
+        def finished(error: str) -> None:
+            self.stopping_all = False
+            if done:
+                done(error)
+        self._do(self.parts.stop_all, done=finished)
+
+    def set_tools(self) -> None:
+        on = self.tools_var.get()
+        try:
+            self.parts.set_tools(on)
+        except OSError as e:
+            self.tools_var.set(self.parts.tools_on())
+            self.say(f"Could not save the switch: {e}", error=True)
+            return
+        hermes = self.status.get("hermes")
+        if on and hermes and hermes.state in (OFF, FAILED):
+            self.say("Start the Hermes part too, that's what does the searching.")
+        else:
+            self.say("")
+        self.look_now.set()
+
+    def show_log(self, key: str) -> None:
+        win = tk.Toplevel(self.root, bg=BG)
+        win.title(f"{TITLES[key]} log")
+        win.geometry(f"{self.px(760)}x{self.px(420)}")
+        sb = tk.Scrollbar(win)
+        sb.pack(side="right", fill="y")
+        box = tk.Text(win, bg=PANEL, fg=FG, font=("Consolas", 9), relief="flat", wrap="word", padx=self.px(10),
+                      pady=self.px(8), yscrollcommand=sb.set)
+        box.pack(fill="both", expand=True)
+        sb.configure(command=box.yview)
+        box.insert("1.0", tail(self.parts.log_path(key)) or "Nothing logged yet.")
+        box.configure(state="disabled")
+        box.see("end")
+        win.bind("<Escape>", lambda _e: win.destroy())
+        box.focus_set()
+
+    def add_shortcut(self) -> None:
+        def done(error: str) -> None:
+            if not error:
+                self.say("Added Loji to your desktop.")
+        self._do(make_shortcut, done=done)
+
+    def close(self) -> None:
+        if self.stopping_all:
+            return
+        if self.loji_on():
+            answer = messagebox.askyesnocancel(
+                "Close Loji control", "Stop Loji too?\n\nYes: stop everything.\n"
+                                      "No: close this window and leave Loji running.", parent=self.root)
+            if answer is None:
+                return
+            if answer:
+                self.stop_all(done=lambda error: None if error else self.quit())
+                return
+            self.parts.cancel_start.set()
+        self.quit()
+
+    def quit(self) -> None:
+        self.closed.set()
+        self.look_now.set()
+        self.root.destroy()
+
+    # -- loops -----------------------------------------------------------------
+    def _watch(self) -> None:
+        while not self.closed.is_set():
+            self.look_now.clear()
+            try:
+                st = self.parts.snapshot()
+                self.results.put(lambda st=st: self.show(st))
+            except Exception as e:
+                traceback.print_exc()
+                self.results.put(lambda e=e: self.say(f"Could not check Loji: {e}", error=True))
+            self.look_now.wait(2)
+            time.sleep(0.1)
+
+    def pump(self) -> None:
+        while not self.closed.is_set():
+            try:
+                self.results.get_nowait()()
+            except queue.Empty:
+                return
+
+    def _loop(self) -> None:
+        now = time.monotonic()
+        dt, self.last_tick = now - self.last_tick, now
+        try:
+            self.pump()
+            if not self.closed.is_set():
+                self.face.tick(dt)
+        finally:
+            if not self.closed.is_set():
+                self.root.after(50, self._loop)
+
+
+def make_shortcut(folder: Path | None = None) -> None:
+    """Loji.lnk on the desktop: opens this window with no console."""
+    script = ("$d = if ($env:LOJI_DIR) { $env:LOJI_DIR } else { [Environment]::GetFolderPath('Desktop') }; "
+              "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Loji.lnk')); "
+              "$s.TargetPath = $env:LOJI_EXE; $s.Arguments = '-m clients.control'; "
+              "$s.WorkingDirectory = $env:LOJI_ROOT; $s.IconLocation = $env:LOJI_ICON; "
+              "$s.Description = 'Start, stop and watch Loji'; $s.Save()")
+    env = {**os.environ, "LOJI_EXE": str(Path(sys.executable).with_name("pythonw.exe")), "LOJI_ROOT": str(ROOT),
+           "LOJI_ICON": str(ICON), "LOJI_DIR": str(folder or "")}
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                           creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise PartError(f"Could not add the shortcut: {e}") from e
+    if r.returncode or r.stderr.strip():
+        raise PartError(f"Could not add the shortcut: {r.stderr.strip()[:200]}")
+
+
+def focus_open_window() -> bool:
+    """If a control window is already open, bring it to the front."""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+    if not hwnd:
+        return False
+    user32.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE
+    user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+    return True
+
+
+def main() -> None:
+    if focus_open_window():
+        return
+    if os.name == "nt":
+        try:  # sharp text on scaled displays, and its own taskbar button
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Loji.Control")
+        except (AttributeError, OSError):
+            pass
+    root = tk.Tk()
+    try:
+        ControlApp(root, Parts())
+    except Exception as e:  # pythonw has no console to print to
+        root.withdraw()
+        messagebox.showerror(WINDOW_TITLE, f"The control window could not open.\n\n{type(e).__name__}: {e}")
+        raise
+    root.mainloop()

@@ -10,6 +10,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
+- Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - M7 fine-tune: dataset builder done, training not started, see [docs/dataset.md](docs/dataset.md)
 
 ## Layout
@@ -22,6 +23,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
+| `clients/control/` | control window: start, stop and watch every part (`Loji.cmd`) |
+| `loji/switches.py` | internet on/off switch, applied without a restart |
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
 | `clients/avatar/renderers/` | swappable art: `face` (drawn), `sprites` (image per emotion) |
 | `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
@@ -44,6 +47,9 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 
 Emotions: `neutral happy excited warm playful curious thinking confused surprised concerned sad annoyed flustered shy sleepy bored scared`.
 The model writes `[emotion: X]` first; the server strips it and returns `emotion` separately.
+
+## Every day
+Double-click `Loji.cmd` and press **Start Loji**. Details: [docs/control.md](docs/control.md).
 
 ## Setup (Windows PowerShell)
 ```powershell
@@ -86,8 +92,9 @@ F1 opens the emotion test panel. Details, sprite packs and the renderer interfac
 BotFather steps and verification: [docs/telegram.md](docs/telegram.md).
 
 ## Tools (M3)
-`agent.enabled` in `config.yaml` switches tools on (Hermes) or off (plain Ollama, no internet).
-A client can override per message with `"use_tools": false`.
+The switch in the control window turns tools on (Hermes) or off (plain Ollama, no internet) right away.
+Until it is used, `agent.enabled` in `config.yaml` decides.
+A client can override per message with `"use_tools": false`; it can't turn tools on while the switch is off.
 If Hermes wants to run something dangerous, `/chat` returns `pending_action` and nothing runs
 until `POST /chat/confirm`. New messages in that session get HTTP 409 until it is answered.
 
