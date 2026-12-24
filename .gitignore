@@ -12,6 +12,7 @@ venv/
 evals/results/
 # Heretic / GGUF work (big files, live outside the repo by default)
 heretic-work/
+finetune-work/
 *.gguf
 *.safetensors
 checkpoints/
