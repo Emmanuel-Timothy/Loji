@@ -10,6 +10,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
+- M7 fine-tune: dataset builder done, training not started, see [docs/dataset.md](docs/dataset.md)
 
 ## Layout
 | File | What |
@@ -26,6 +27,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
 | `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
 | `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
+| `training/` | fine-tuning dataset builder and checks (`python -m training.build`) |
 | `tests/` | offline tests, Ollama mocked |
 
 ## API

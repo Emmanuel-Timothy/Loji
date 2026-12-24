@@ -39,8 +39,7 @@ If a tool action needs approval, an Approve/Deny bar appears.
 
 The list lives in `loji/persona.py` (`EMOTION_HINTS`) and each name has a face in
 `clients/avatar/expressions.py`; a test fails if they drift apart. Compared with
-the old test window: Love became **warm** (kind, caring, never romantic, per the
-persona rules), Angry became **annoyed**, Worried is **concerned**, and Idle,
+the old test window: Love became **warm** (kind, caring, affectionate), Angry became **annoyed**, Worried is **concerned**, and Idle,
 Listening, Thinking, Speaking and Error are states rather than emotions. If the
 model writes a near word (`love`, `worried`, `angry`, `embarrassed`...) the core
 maps it onto the list.
