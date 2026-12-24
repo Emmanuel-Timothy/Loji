@@ -42,7 +42,7 @@ def test_score_needs_a_real_tag():
     row = {"id": "x", "lang": "en", "prompt": "hi"}
     assert score(row, "[emotion: happy]\nHey there")["tag_ok"]
     assert not score(row, "Hey there")["tag_ok"]
-    assert not score(row, "[emotion: smug]\nHey there")["tag_ok"]
+    assert not score(row, "[emotion: banana]\nHey there")["tag_ok"]
 
 
 def test_voice_test_writes_side_by_side(tmp_path):

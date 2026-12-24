@@ -29,6 +29,9 @@ FALLBACK = {
     "excited": "happy", "warm": "happy", "playful": "happy", "curious": "thinking",
     "confused": "thinking", "concerned": "sad", "scared": "surprised", "annoyed": "neutral",
     "flustered": "shy", "shy": "warm", "sleepy": "bored", "bored": "neutral", "thinking": "neutral",
+    "love": "warm", "jealous": "annoyed", "pouty": "annoyed", "smug": "playful", "proud": "happy",
+    "laughing": "excited", "crying": "sad", "angry": "annoyed", "amazed": "surprised",
+    "determined": "excited", "skeptical": "bored", "relieved": "warm", "nervous": "concerned",
 }
 FADE_SECONDS = 0.2
 

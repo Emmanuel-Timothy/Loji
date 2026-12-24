@@ -15,7 +15,15 @@ from loji.persona import EMOTIONS
 
 def test_every_persona_emotion_has_a_face():
     assert set(EMOTIONS) == set(EXPRESSIONS)
-    assert "love" not in EXPRESSIONS and "warm" in EXPRESSIONS
+
+
+def test_emotion_aliases_and_sprite_fallbacks_point_at_real_emotions():
+    from loji.persona import EMOTION_ALIASES
+    assert set(EMOTION_ALIASES.values()) <= set(EMOTIONS)
+    assert not set(EMOTION_ALIASES) & set(EMOTIONS)
+    pytest.importorskip("tkinter")
+    from clients.avatar.renderers.sprites import FALLBACK
+    assert set(FALLBACK) | set(FALLBACK.values()) <= set(EMOTIONS)
 
 
 def test_states_and_transitions():
@@ -106,6 +114,29 @@ def test_face_renderer_draws_everything(root):
         make_renderer("nope", root, 10, 10)
 
 
+@pytest.mark.parametrize("style", ["anime", "redline"])
+def test_anime_styles_draw_every_emotion_and_state(root, style):
+    pytest.importorskip("PIL")
+    from clients.avatar.renderers import make_renderer
+    r = make_renderer(style, root, 480, 340)
+    r.next_blink = r.next_glance = 1e9
+    faces = {}
+    for name in EXPRESSIONS:
+        r.set_emotion(name)
+        for state in STATES:
+            r.set_state(state)
+            r.set_talk_level(0.8)
+            r.tick(0.1)
+        r.set_state("idle")
+        for _ in range(8):
+            r.tick(0.1)
+        r.t = r.bob_phase = 0.0
+        faces[name] = r.render().crop((150, 110, 330, 250)).tobytes()   # the face, without effects around it
+    assert len(set(faces.values())) == len(EXPRESSIONS)                 # no two emotions look the same
+    red = make_renderer("redline", root, 480, 340).render().crop((60, 40, 420, 330))
+    assert all(p[0] >= p[1] and p[0] >= p[2] for p in zip(*[iter(red.tobytes())] * 3))    # nothing but red on black
+
+
 def _png(root, path, color):
     img = tk.PhotoImage(master=root, width=8, height=8)
     img.put(color, to=(0, 0, 8, 8))
@@ -194,6 +225,33 @@ def test_app_chat_flow(root):
     app.entry.delete(0, "end"); app.entry.insert(0, "down"); app.send()
     _pump(app, root, 2, lambda: app.state == "error")
     assert app.state == "error" and not app.busy
+
+
+def test_switching_styles_keeps_the_mood_and_is_remembered(root, tmp_path):
+    pytest.importorskip("PIL")
+    from clients.avatar.app import AvatarApp, Settings, saved_style
+    f = tmp_path / "data" / "avatar.json"
+    assert saved_style(f) is None
+    app = AvatarApp(root, Settings(), FakeClient(), style_file=f)
+    first = app.renderer
+    assert first.name == "anime" and app.style_btn.cget("text") == "Red line"
+    app.set_emotion("jealous")
+    app.set_state("listening")
+    app.switch_style()
+    assert (app.renderer.name, app.renderer.emotion, app.renderer.state) == ("redline", "jealous", "listening")
+    assert app.style_btn.cget("text") == "Colour" and saved_style(f) == "redline"
+    app.switch_style()
+    assert app.renderer is first and saved_style(f) == "anime"
+    f.write_text("not json")
+    assert saved_style(f) is None
+
+
+def test_missing_pillow_falls_back_to_the_simple_face(root, monkeypatch):
+    from clients.avatar.app import AvatarApp, Settings
+    from clients.avatar.renderers import RENDERERS
+    monkeypatch.setitem(RENDERERS, "anime", None)
+    app = AvatarApp(root, Settings(), FakeClient())
+    assert app.renderer.name == "face" and "pip install" in app.log.get("1.0", "end")
 
 
 def test_settings_from_config(tmp_path):

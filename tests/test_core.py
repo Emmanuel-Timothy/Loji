@@ -37,7 +37,8 @@ def test_parse_reply():
     assert parse_reply("<think>x</think>[emotion: sad] oh no") == ("oh no", "sad")
     assert parse_reply("no tag") == ("no tag", "neutral")
     assert parse_reply("[emotion: banana] hm") == ("hm", "neutral")
-    assert parse_reply("[emotion: love] aw") == ("aw", "warm")         # alias
+    assert parse_reply("[emotion: love] aw") == ("aw", "love")
+    assert parse_reply("[emotion: sulking] hmph") == ("hmph", "pouty")   # alias
     assert parse_reply("[emotion: Worried]\nhm") == ("hm", "concerned")
     assert parse_reply("[emotion: flustered] eh") == ("eh", "flustered")
 
@@ -46,7 +47,8 @@ def test_system_prompt_rules():
     p = build_system_prompt("Loji", "Timothy", ["Likes CTFs"])
     assert "never sexual" in p and "Indonesian" in p and "Chinese" in p
     assert "Likes CTFs" in p and "[emotion: X]" in p
-    assert "warm (kind, caring, affectionate)" in p and "love" not in p.split("X is one of:")[1]
+    assert "warm (kind, caring, affectionate)" in p
+    assert "never at Timothy" in p and "{user}" not in p
 
 
 def test_conversation_survives_restart(tmp_path):

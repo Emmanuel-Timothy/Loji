@@ -4,11 +4,13 @@ State flow:  idle -> listening (you type) -> thinking (request sent)
              -> speaking (reply types out, mouth moves, emotion shows)
              -> idle (emotion held a few seconds, then back to neutral).
 Long inactivity makes her sleepy; any key or click wakes her.
-F1 shows the emotion test panel, Ctrl+T toggles always-on-top.
+F1 shows the emotion test panel, F2 (or the button on the picture) switches between the
+full-colour and red-line styles, Ctrl+T toggles always-on-top.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import queue
 import threading
 import time
@@ -21,9 +23,10 @@ import yaml
 
 from .client import CoreError, LojiClient
 from .expressions import EXPRESSIONS, STATES
-from .renderers import RENDERERS, make_renderer
+from .renderers import RENDERERS, STYLES, make_renderer
 
 ROOT = Path(__file__).resolve().parents[2]
+STYLE_FILE = ROOT / "data" / "avatar.json"  # remembers the style you switched to (git-ignored)
 BG, PANEL, FG, DIM = "#1e1e1e", "#262626", "#e6e6e6", "#8a8a8a"
 YOU, ERR, OK = "#7cc4ff", "#ff7b72", "#5fd38d"
 VOWELS = set("aeiouyAEIOUY") | set("āēīōū")
@@ -33,7 +36,7 @@ VOWELS = set("aeiouyAEIOUY") | set("āēīōū")
 class Settings:
     core_url: str = "http://127.0.0.1:8765"
     session_id: str = "default"
-    renderer: str = "face"
+    renderer: str = "anime"
     sprite_dir: str = "assets/avatar/default"
     use_tools: bool | None = None
     topmost: bool = False
@@ -58,9 +61,28 @@ def load_settings(path: str | Path | None = None) -> Settings:
     return replace(s, **{k: v for k, v in av.items() if k in names and v is not None})
 
 
+def saved_style(path: Path = STYLE_FILE) -> str | None:
+    try:
+        style = json.loads(path.read_text(encoding="utf-8")).get("style")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return style if style in STYLES else None
+
+
+def save_style(style: str, path: Path = STYLE_FILE) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"style": style}), encoding="utf-8")
+    except OSError:
+        pass  # not worth interrupting a chat for
+
+
 class AvatarApp:
-    def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None):
-        self.root, self.cfg = root, settings
+    def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None,
+                 style_file: Path = STYLE_FILE):
+        self.root, self.cfg, self.style_file = root, settings, style_file
+        self.renderers: dict = {}
+        self.renderer = None
         self.client = client or LojiClient(settings.core_url, settings.session_id, settings.token)
         self.results: queue.Queue = queue.Queue()
         self.busy = False
@@ -91,13 +113,17 @@ class AvatarApp:
         base = tkfont.nametofont("TkDefaultFont").actual("family")
         self.font = (base, 10)
 
-        opts = {"bg": BG}
-        if self.cfg.renderer == "sprites":
-            opts["sprite_dir"] = str(ROOT / self.cfg.sprite_dir) if not Path(
-                self.cfg.sprite_dir).is_absolute() else self.cfg.sprite_dir
-        self.renderer = make_renderer(self.cfg.renderer, r, 480, 340, **opts)
-        self.renderer.widget.pack(pady=(10, 0))
-        self.renderer.widget.bind("<Button-1>", lambda _e: self._poke())
+        self.stage = tk.Frame(r, bg=BG, width=480, height=340)
+        self.stage.pack(pady=(10, 0))
+        self.style_btn = tk.Button(self.stage, command=self.switch_style, bg="#1a0a0d", fg="#ff6a5e",
+                                   activebackground="#3a1016", activeforeground="#ffb3aa", relief="flat",
+                                   bd=0, padx=8, pady=3, font=(base, 9), cursor="hand2", takefocus=0)
+        style_error = None
+        try:
+            self._show_renderer(self.cfg.renderer)
+        except RuntimeError as e:   # Pillow missing: the plain face still works
+            style_error = str(e)
+            self._show_renderer("face")
 
         self.status = tk.Label(r, text="", bg=BG, fg=DIM, font=(base, 9))
         self.status.pack()
@@ -118,6 +144,8 @@ class AvatarApp:
         self.log.tag_configure("sys", foreground=DIM, font=(base, 9, "italic"), spacing1=6)
         self.log.tag_configure("err", foreground=ERR, spacing1=6)
         self.log.tag_configure("old", foreground=DIM)
+        if style_error:
+            self._sys(style_error)
 
         self.pending_bar = tk.Frame(r, bg="#3a2f1e")
         self.pending_label = tk.Label(self.pending_bar, text="", bg="#3a2f1e", fg="#ffd27a",
@@ -145,12 +173,45 @@ class AvatarApp:
         for i, name in enumerate(names):
             is_state = i >= len(EXPRESSIONS)
             cmd = (lambda n=name: self.set_state(n)) if is_state else (lambda n=name: self.preview(n))
-            tk.Button(self.debug, text=name.capitalize(), width=9, command=cmd,
-                      fg="#1e4a8a" if is_state else "black").grid(row=i // 5, column=i % 5, padx=2, pady=2)
+            tk.Button(self.debug, text=name.capitalize(), command=cmd, font=(base, 8), padx=2, pady=1,
+                      fg="#1e4a8a" if is_state else "black").grid(row=i // 7, column=i % 7, padx=1, pady=1,
+                                                                       sticky="ew")
         r.bind("<F1>", lambda _e: self._toggle_debug())
+        r.bind("<F2>", lambda _e: self.switch_style())
         r.bind("<Control-t>", lambda _e: self._toggle_topmost())
         r.bind_all("<Key>", lambda _e: self._activity(), add="+")
         r.bind_all("<Button>", lambda _e: self._activity(), add="+")
+
+    # -- style ---------------------------------------------------------------
+    def _show_renderer(self, name: str) -> None:
+        """Put one renderer on the stage. Each is built once and kept, so switching back is instant."""
+        new = self.renderers.get(name)
+        if new is None:
+            opts = {"bg": BG}
+            if name == "sprites":
+                folder = Path(self.cfg.sprite_dir)
+                opts["sprite_dir"] = str(folder if folder.is_absolute() else ROOT / folder)
+            new = self.renderers[name] = make_renderer(name, self.stage, 480, 340, **opts)
+            new.widget.bind("<Button-1>", lambda _e: self._poke())
+        if self.renderer is not None:
+            self.renderer.widget.pack_forget()
+        self.renderer, self.style = new, name
+        new.set_emotion(self.emotion)
+        new.set_state(self.state)
+        new.tick(0.1)
+        new.widget.pack()
+        self.style_btn.configure(text="Colour" if name == "redline" else "Red line")
+        self.style_btn.place(relx=1.0, x=-22, y=18, anchor="ne")
+        self.style_btn.lift()
+
+    def switch_style(self) -> None:
+        name = STYLES[1] if self.style == STYLES[0] else STYLES[0]
+        try:
+            self._show_renderer(name)
+        except RuntimeError as e:
+            self._sys(str(e))
+            return
+        save_style(name, self.style_file)
 
     def _toggle_debug(self) -> None:
         if self.debug.winfo_ismapped():
@@ -368,11 +429,12 @@ class AvatarApp:
 
     def _loop(self) -> None:
         now = time.monotonic()
-        dt, self.last_tick = now - self.last_tick, now
+        dt, self.last_tick = min(now - self.last_tick, 0.1), now  # a stall must not skip her speech
         try:
             self.step(now, dt)
         finally:
-            self.root.after(33, self._loop)
+            spent = int((time.monotonic() - now) * 1000)
+            self.root.after(max(5, 33 - spent), self._loop)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -388,6 +450,8 @@ def main(argv: list[str] | None = None) -> None:
     over = {"core_url": a.url, "session_id": a.session, "renderer": a.renderer, "sprite_dir": a.sprites,
             "topmost": a.topmost or None}
     s = replace(s, **{k: v for k, v in over.items() if v is not None})
+    if not a.renderer and not a.sprites and s.renderer in STYLES:
+        s = replace(s, renderer=saved_style() or s.renderer)
     if a.sprites and not a.renderer:
         s = replace(s, renderer="sprites")
     root = tk.Tk()

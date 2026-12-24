@@ -1,8 +1,9 @@
 # Avatar (M4)
 
 Tkinter window with Loji's face and a chat box. It calls the core's `POST /chat`
-and shows the `emotion` of each reply. No extra packages: Tkinter ships with the
-python.org installer. Pillow is optional (smooth cross-fades for sprite packs).
+and shows the `emotion` of each reply. Tkinter ships with the python.org
+installer; the drawn styles also need Pillow (`pip install -r requirements.txt`). Without it
+she shows the simple `face`.
 
 ## Run (Windows PowerShell)
 ```powershell
@@ -14,8 +15,12 @@ python.org installer. Pillow is optional (smooth cross-fades for sprite packs).
 .\.venv\Scripts\pythonw.exe -m clients.avatar
 ```
 Options: `--url http://127.0.0.1:8765`, `--session default`, `--topmost`,
-`--renderer face|sprites`, `--sprites path\to\folder`. Defaults are in the
+`--renderer anime|redline|face|sprites`, `--sprites path\to\folder`. Defaults are in the
 `avatar:` section of `config.yaml`.
+
+Two styles: full colour and red line on black. Switch any time with **F2** or the button on the
+picture; the choice is saved in `data/avatar.json` and wins over `renderer` in `config.yaml`
+(`--renderer` wins over both).
 
 Keys: Enter = send, Esc = clear input, **F1 = emotion test panel** (every
 emotion and state as a button, like the old test window), Ctrl+T = always on top.
@@ -36,12 +41,13 @@ If a tool action needs approval, an Approve/Deny bar appears.
 
 ## Emotions
 `neutral happy excited warm playful curious thinking confused surprised concerned sad annoyed flustered shy sleepy bored scared`
+`love jealous pouty smug proud laughing crying angry amazed determined skeptical relieved nervous`
 
 The list lives in `loji/persona.py` (`EMOTION_HINTS`) and each name has a face in
 `clients/avatar/expressions.py`; a test fails if they drift apart. Compared with
-the old test window: Love became **warm** (kind, caring, affectionate), Angry became **annoyed**, Worried is **concerned**, and Idle,
+the old test window: Worried is **concerned**, and Idle,
 Listening, Thinking, Speaking and Error are states rather than emotions. If the
-model writes a near word (`love`, `worried`, `angry`, `embarrassed`...) the core
+model writes a near word (`worried`, `furious`, `sulking`, `embarrassed`...) the core
 maps it onto the list.
 
 ## Swapping the art (image or 3D later)
@@ -57,6 +63,8 @@ class Renderer(ABC):
 ```
 
 Built in:
+- `anime` (default): white-haired Loji in full colour, drawn in code (`renderers/anime.py`). Needs Pillow.
+- `redline`: the same drawing as glowing red lines on black. Needs Pillow.
 - `face`: drawn on a canvas, parameter-tweened (`expressions.py` holds the numbers per emotion).
 - `sprites`: one image per emotion. Set `renderer: sprites` and `sprite_dir` in `config.yaml`.
 

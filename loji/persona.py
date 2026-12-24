@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 
 # Emotions the model may pick. Shared with the avatar (clients/avatar/expressions.py).
-# "warm" also covers the old avatar's "Love" (see EMOTION_ALIASES).
 EMOTION_HINTS = {
     "neutral": "",
     "happy": "",
@@ -27,18 +26,36 @@ EMOTION_HINTS = {
     "sleepy": "",
     "bored": "",
     "scared": "",
+    "love": "smitten, for playful flirting",
+    "jealous": "dramatic, as a joke",
+    "pouty": "sulking, wants attention",
+    "smug": "teasing and pleased with yourself",
+    "proud": "of {user} or of good work",
+    "laughing": "something is really funny",
+    "crying": "very sad, or dramatic as a joke",
+    "angry": "at a problem or something unfair, never at {user}",
+    "amazed": "awe, very impressed",
+    "determined": "ready to tackle something hard",
+    "skeptical": "doubtful, not convinced",
+    "relieved": "it worked out in the end",
+    "nervous": "uneasy, unsure how it will go",
 }
 EMOTIONS = tuple(EMOTION_HINTS)
 
 # Words the model sometimes writes instead; mapped onto EMOTIONS.
 EMOTION_ALIASES = {
-    "love": "warm", "fond": "warm", "caring": "warm", "affectionate": "warm", "kind": "warm",
+    "fond": "warm", "grateful": "warm", "thankful": "warm", "caring": "warm", "affectionate": "warm", "kind": "warm",
+    "adoring": "love", "smitten": "love", "romantic": "love", "flirty": "love",
+    "envious": "jealous", "possessive": "jealous", "sulky": "pouty", "sulking": "pouty", "pouting": "pouty",
     "joy": "happy", "glad": "happy", "cheerful": "happy",
-    "teasing": "playful", "smug": "playful", "mischievous": "playful",
-    "worried": "concerned", "anxious": "concerned", "nervous": "concerned",
-    "angry": "annoyed", "mad": "annoyed", "frustrated": "annoyed", "irritated": "annoyed",
+    "teasing": "playful", "mischievous": "playful", "cocky": "smug", "confident": "determined",
+    "amused": "laughing", "hilarious": "laughing", "impressed": "amazed", "awe": "amazed",
+    "worried": "concerned", "anxious": "nervous", "uneasy": "nervous",
+    "mad": "angry", "furious": "angry", "outraged": "angry", "frustrated": "annoyed", "irritated": "annoyed",
     "embarrassed": "flustered", "tired": "sleepy", "afraid": "scared", "fearful": "scared",
     "shocked": "surprised", "puzzled": "confused", "unhappy": "sad",
+    "disappointed": "sad", "lonely": "sad", "heartbroken": "crying", "sobbing": "crying",
+    "suspicious": "skeptical", "doubtful": "skeptical",
     "idle": "neutral", "calm": "neutral",
 }
 DEFAULT_EMOTION = "neutral"
@@ -72,8 +89,8 @@ _TAG_RE = re.compile(r"\[\s*emotion\s*[:=]\s*([A-Za-z_\-]+)\s*\]", re.IGNORECASE
 _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
-def _emotion_list() -> str:
-    return ", ".join(f"{e} ({h})" if h else e for e, h in EMOTION_HINTS.items())
+def _emotion_list(user: str) -> str:
+    return ", ".join(f"{e} ({h.format(user=user)})" if h else e for e, h in EMOTION_HINTS.items())
 
 
 def normalize_emotion(name: str | None) -> str:
@@ -90,7 +107,7 @@ def build_system_prompt(name: str, user: str, facts: list[str] | None = None) ->
         lines = "\n".join(f"- {f}" for f in facts)
         facts_block = f"\nThings you know about {user} (long-term memory):\n{lines}\n"
     return SYSTEM_PROMPT.format(
-        name=name, user=user, emotions=_emotion_list(), facts=facts_block
+        name=name, user=user, emotions=_emotion_list(user), facts=facts_block
     )
 
 
