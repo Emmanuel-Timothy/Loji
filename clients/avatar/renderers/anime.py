@@ -226,12 +226,16 @@ def _draw_front(ink: Ink, c: dict) -> None:
     for s in FINE_STRANDS:
         ink.taper(s, c["hair_line"] if c is not ANIME else c["hair_shade"], 1.5)
     ink.poly(FRONT_HAIR, None, c["line"], 2.4)
-    # her hair clip: two crossed pins and a gem
-    for a, b in (((-74, 92), (-46, 72)), ((-70, 70), (-50, 96))):
-        ink.line([a, b], c["line"], 7.5)
-        ink.line([a, b], c["clip"], 4.2)
-    ink.poly([(-60, 72), (-50, 82), (-60, 93), (-70, 82)], c["clip"], c["line"])
-    ink.poly([(-60, 76), (-54, 82), (-60, 84)], c["stripe"])
+    # her hairpin: a red five-pointed star, each arm folded into a light and a dark half
+    cx, cy, r = -60, 80, 21
+    pts = [(cx + math.cos(t) * q, cy + math.sin(t) * q) for t, q in
+           ((math.pi * i / 5 - math.pi / 2 - 0.2, r if i % 2 == 0 else r * 0.45) for i in range(10))]
+    ink.poly(pts, c["clip"], c["line"], 2.4)
+    for i in range(0, 10, 2):
+        ink.poly([(cx, cy), pts[i], pts[i + 1]], c["red"])
+    for q in pts[::2]:
+        ink.line([(cx, cy), q], c["red_shade"] if c is ANIME else c["hair_line"], 0.9)
+    ink.poly(pts, None, c["line"], 2.0)
 
 
 def _draw_glasses(ink: Ink, c: dict) -> None:
