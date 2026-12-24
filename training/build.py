@@ -28,7 +28,7 @@ from loji.config import ROOT, load_config
 from loji.persona import EMOTIONS, build_system_prompt
 
 DATA = ROOT / "data" / "training"
-EVAL_SET = ROOT / "evals" / "cysec_refusal_set.jsonl"
+EVAL_SETS = [ROOT / "evals" / f for f in ("cysec_refusal_set.jsonl", "voice_set.jsonl")]
 LANGS = ("en", "id", "zh")
 VAL_PERCENT = 10
 EVAL_SIMILARITY = 0.6
@@ -166,8 +166,9 @@ def check(rows: list[Row], eval_prompts: list[str]) -> list[str]:
     return errors
 
 
-def load_eval_prompts(path: Path = EVAL_SET) -> list[str]:
-    return [json.loads(l)["prompt"] for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+def load_eval_prompts() -> list[str]:
+    return [json.loads(l)["prompt"] for p in EVAL_SETS
+            for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
 def write_comparison(rows: list[Row], old_path: Path, out: Path) -> Counter:
