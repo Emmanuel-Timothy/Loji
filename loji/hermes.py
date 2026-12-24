@@ -17,6 +17,10 @@ class HermesError(RuntimeError):
     pass
 
 
+class HermesUnavailable(HermesError):
+    """Hermes isn't running: nothing was sent, so the turn can safely run without tools."""
+
+
 @dataclass
 class RunResult:
     run_id: str
@@ -69,6 +73,8 @@ class HermesClient:
     def _req(self, method: str, path: str, **kw) -> dict:
         try:
             r = self.http.request(method, path, **kw)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise HermesUnavailable(f"Cannot reach Hermes at {self.http.base_url}: {e}") from e
         except httpx.HTTPError as e:
             raise HermesError(f"Cannot reach Hermes at {self.http.base_url}: {e}") from e
         if r.status_code >= 400:

@@ -27,7 +27,7 @@ def fake_ollama(calls):
 
 
 def make_client(tmp_path, calls):
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db")
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=False)
     llm = OllamaClient(cfg, transport=fake_ollama(calls))
     return TestClient(create_app(cfg, llm))
 
@@ -81,7 +81,7 @@ def test_sessions_and_facts(tmp_path):
 
 
 def test_ollama_down_returns_502(tmp_path):
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db")
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=False)
     def boom(request):
         raise httpx.ConnectError("refused")
     with TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(boom)))) as c:
