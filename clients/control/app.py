@@ -18,7 +18,8 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox
 
-from clients.avatar.renderers.face import FaceRenderer
+from clients.avatar.app import ICON, STYLE_FILE, load_settings, save_style, saved_style, set_icon
+from clients.avatar.renderers import STYLES, make_renderer
 
 from .parts import (FAILED, NO_WINDOW, OFF, ORDER, ROOT, RUNNING, SETUP, STARTING, STOPPING, TITLES, PartError,
                     Parts, Status, tail)
@@ -28,7 +29,6 @@ BG, PANEL, LINE, FG, DIM = "#1e1e1e", "#262626", "#383838", "#e6e6e6", "#a0a0a0"
 OK, WARN, ERR = "#5fd38d", "#ffd27a", "#ff7b72"
 BUTTON, BUTTON_HOVER = "#3a3a3a", "#4a4a4a"
 COLORS = {RUNNING: OK, STARTING: WARN, STOPPING: WARN, FAILED: ERR, OFF: "#6a6a6a", SETUP: "#6a6a6a"}
-ICON = ROOT / "assets" / "loji.ico"
 
 
 def summary(st: dict[str, Status]) -> tuple[str, str]:
@@ -50,8 +50,13 @@ def summary(st: dict[str, Status]) -> tuple[str, str]:
 
 
 class ControlApp:
-    def __init__(self, root: tk.Tk, parts: Parts, poll: bool = True):
-        self.root, self.parts = root, parts
+    def __init__(self, root: tk.Tk, parts: Parts, poll: bool = True, style_file: Path = STYLE_FILE):
+        self.root, self.parts, self.style_file = root, parts, style_file
+        self.face = None
+        self.faces: dict = {}
+        self.mood = ("sleepy", "idle")   # emotion, state
+        self.seen_style = saved_style(style_file)
+        self.next_style_check = 0.0
         self.results: queue.Queue = queue.Queue()
         self.status: dict[str, Status] = {}
         self.busy = 0
@@ -79,23 +84,31 @@ class ControlApp:
         r.title(WINDOW_TITLE)
         r.configure(bg=BG)
         r.resizable(False, False)
-        if ICON.exists() and os.name == "nt":
-            r.iconbitmap(default=str(ICON))
         base = tkfont.nametofont("TkDefaultFont").actual("family")
         self.font, small = (base, 10), (base, 9)
 
         head = tk.Frame(r, bg=BG)
         head.pack(fill="x", padx=px(20), pady=(px(16), px(12)))
-        self.face = FaceRenderer(head, px(104), px(104), bg=BG)
-        self.face.widget.pack(side="left")
-        self.face.set_emotion("sleepy")
+        self.stage = tk.Frame(head, bg=BG)
+        self.stage.pack(side="left")
         text = tk.Frame(head, bg=BG)
         text.pack(side="left", fill="x", expand=True, padx=(px(14), 0))
         self.headline = tk.Label(text, text="Checking what's running", bg=BG, fg=FG, font=(base, 14, "bold"),
-                                 anchor="w", justify="left", wraplength=px(290))
+                                 anchor="w", justify="left", wraplength=px(175))
         self.headline.pack(fill="x")
         self.main_btn = self._button(text, "Start Loji", self.toggle_all, width=14, bg="#2f6f4a", fg="#ffffff")
         self.main_btn.pack(anchor="w", pady=(px(8), 0))
+        self.style_btn = self._button(text, "", self.switch_style, width=14, bg="#1a0a0d", fg="#ff6a5e")
+        self.style_btn.pack(anchor="w", pady=(px(6), 0))
+        avatar = load_settings()
+        self.sprite_dir = ROOT / avatar.sprite_dir
+        wanted = avatar.renderer
+        if wanted in STYLES:
+            wanted = self.seen_style or wanted
+        try:
+            self.show_style(wanted)
+        except (RuntimeError, OSError):  # Pillow or the sprite folder missing: the plain face still works
+            self.show_style("face")
 
         box = tk.Frame(r, bg=PANEL)
         box.pack(fill="x", padx=px(20))
@@ -137,6 +150,46 @@ class ControlApp:
         self.notice.pack(side="left", fill="x", expand=True)
         self._button(foot, "Add desktop shortcut", self.add_shortcut, width=20).pack(side="right")
 
+    # -- her picture (the style is shared with the chat window) ------------------
+    def show_style(self, name: str) -> None:
+        new = self.faces.get(name)
+        if new is None:
+            opts = {"sprite_dir": str(self.sprite_dir)} if name == "sprites" else {}
+            new = self.faces[name] = make_renderer(name, self.stage, self.px(204), self.px(144), bg=BG, **opts)
+        if self.face is not None:
+            self.face.widget.pack_forget()
+        self.face, self.style = new, name
+        self.set_mood(*self.mood)
+        new.tick(0.1)
+        new.widget.pack()
+        self.style_btn.configure(text="Colour style" if name == "redline" else "Red line style")
+
+    def set_mood(self, emotion: str, state: str) -> None:
+        self.mood = (emotion, state)
+        self.face.set_state(state)
+        self.face.set_emotion(emotion)
+
+    def switch_style(self) -> None:
+        name = STYLES[1] if self.style == STYLES[0] else STYLES[0]
+        try:
+            self.show_style(name)
+        except RuntimeError as e:
+            self.say(str(e), error=True)
+            return
+        save_style(name, self.style_file)
+        self.seen_style = name
+
+    def follow_style(self) -> None:
+        """Pick up a switch made in the chat window."""
+        name = saved_style(self.style_file)
+        if name and name != self.seen_style:
+            self.seen_style = name
+            if name != self.style:
+                try:
+                    self.show_style(name)
+                except RuntimeError as e:
+                    self.say(str(e), error=True)
+
     def say(self, text: str, error: bool = False) -> None:
         self.notice.configure(text=text, fg=ERR if error else DIM)
 
@@ -152,8 +205,7 @@ class ControlApp:
             row["log"].configure(state="normal" if self.parts.log_path(key).exists() else "disabled")
         head, emotion = summary(st)
         self.headline.configure(text=head)
-        self.face.set_state("thinking" if emotion == "thinking" else "idle")
-        self.face.set_emotion(emotion)
+        self.set_mood(emotion, "thinking" if emotion == "thinking" else "idle")
         self.main_btn.configure(text="Stop Loji" if self.loji_on() else "Start Loji",
                                 bg=BUTTON if self.loji_on() else "#2f6f4a",
                                 state="disabled" if self.stopping_all else "normal")
@@ -294,11 +346,14 @@ class ControlApp:
         dt, self.last_tick = now - self.last_tick, now
         try:
             self.pump()
-            if not self.closed.is_set():
+            if not self.closed.is_set() and self.root.state() != "iconic":  # don't draw while minimised
+                if now >= self.next_style_check:
+                    self.next_style_check = now + 1.0
+                    self.follow_style()
                 self.face.tick(dt)
         finally:
             if not self.closed.is_set():
-                self.root.after(50, self._loop)
+                self.root.after(80, self._loop)
 
 
 def make_shortcut(folder: Path | None = None) -> None:
@@ -338,12 +393,12 @@ def main() -> None:
     if focus_open_window():
         return
     if os.name == "nt":
-        try:  # sharp text on scaled displays, and its own taskbar button
+        try:  # sharp text on scaled displays
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Loji.Control")
         except (AttributeError, OSError):
             pass
     root = tk.Tk()
+    set_icon(root, "Loji.Control")
     try:
         ControlApp(root, Parts())
     except Exception as e:  # pythonw has no console to print to

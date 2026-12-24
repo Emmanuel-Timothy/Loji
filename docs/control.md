@@ -1,6 +1,6 @@
 # Control window
 
-Double-click `Loji.cmd` in the Loji folder. **Add desktop shortcut** puts a Loji icon on the desktop
+Double-click `Loji.cmd` in the Loji folder. **Add desktop shortcut** puts her red star on the desktop
 that opens the same window. Opening it twice brings the first window to the front.
 
 | Part | What the window runs | Running means |
@@ -25,3 +25,6 @@ that opens the same window. Opening it twice brings the first window to the fron
 
 "Model is resting" is normal: Ollama unloads the model after 5 idle minutes, and the next reply
 waits for it to load.
+
+The picture is the same Loji as in the chat window. **Red line style** / **Colour style** switches both
+windows at once (saved in `data/avatar.json`).

@@ -89,17 +89,6 @@ def test_client_roundtrip_and_errors(fake_core):
 tk = pytest.importorskip("tkinter")
 
 
-@pytest.fixture
-def root():
-    try:
-        r = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    r.withdraw()
-    yield r
-    r.destroy()
-
-
 def test_face_renderer_draws_everything(root):
     from clients.avatar.renderers import make_renderer
     r = make_renderer("face", root, 300, 260)

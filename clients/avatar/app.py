@@ -10,7 +10,9 @@ full-colour and red-line styles, Ctrl+T toggles always-on-top.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
+import os
 import queue
 import threading
 import time
@@ -26,6 +28,7 @@ from .expressions import EXPRESSIONS, STATES
 from .renderers import RENDERERS, STYLES, make_renderer
 
 ROOT = Path(__file__).resolve().parents[2]
+ICON = ROOT / "assets" / "loji.ico"
 STYLE_FILE = ROOT / "data" / "avatar.json"  # remembers the style you switched to (git-ignored)
 BG, PANEL, FG, DIM = "#1e1e1e", "#262626", "#e6e6e6", "#8a8a8a"
 YOU, ERR, OK = "#7cc4ff", "#ff7b72", "#5fd38d"
@@ -77,10 +80,23 @@ def save_style(style: str, path: Path = STYLE_FILE) -> None:
         pass  # not worth interrupting a chat for
 
 
+def set_icon(window: tk.Tk | tk.Toplevel, app_id: str) -> None:
+    """The red star, on the window and on its own taskbar button."""
+    if os.name != "nt" or not ICON.exists():
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+        window.iconbitmap(default=str(ICON))
+    except (AttributeError, OSError, tk.TclError):
+        pass  # only looks
+
+
 class AvatarApp:
     def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None,
                  style_file: Path = STYLE_FILE):
         self.root, self.cfg, self.style_file = root, settings, style_file
+        self.seen_style = saved_style(style_file)
+        self.next_style_check = 0.0
         self.renderers: dict = {}
         self.renderer = None
         self.client = client or LojiClient(settings.core_url, settings.session_id, settings.token)
@@ -212,6 +228,18 @@ class AvatarApp:
             self._sys(str(e))
             return
         save_style(name, self.style_file)
+        self.seen_style = name
+
+    def follow_style(self) -> None:
+        """Pick up a switch made in the control window."""
+        name = saved_style(self.style_file)
+        if name and name != self.seen_style:
+            self.seen_style = name
+            if name != self.style:
+                try:
+                    self._show_renderer(name)
+                except RuntimeError as e:
+                    self._sys(str(e))
 
     def _toggle_debug(self) -> None:
         if self.debug.winfo_ismapped():
@@ -410,6 +438,9 @@ class AvatarApp:
             except queue.Empty:
                 break
             cb(value)
+        if now >= self.next_style_check:
+            self.next_style_check = now + 1.0
+            self.follow_style()
         if self.state == "speaking":
             self._speak_step(dt)
         elif self.state == "listening" and (now > self.listen_until or not self.entry.get().strip()):
@@ -455,5 +486,6 @@ def main(argv: list[str] | None = None) -> None:
     if a.sprites and not a.renderer:
         s = replace(s, renderer="sprites")
     root = tk.Tk()
+    set_icon(root, "Loji.Chat")
     AvatarApp(root, s)
     root.mainloop()

@@ -171,14 +171,48 @@ def test_stop_while_looking_is_not_reported_as_a_crash(parts, monkeypatch, tmp_p
     parts.start("avatar")
 
     def stopped_meanwhile(key):
-        monkeypatch.undo()
+        # Never monkeypatch.undo() here: that brings back the real module names,
+        # and stop() would then close Timothy's own chat window.
+        parts.processes = real
         parts.stop("avatar")
         return []
-    monkeypatch.setitem(P.MODULES, "avatar", "loji_test_fake_avatar")
-    monkeypatch.setattr(parts, "processes", stopped_meanwhile)
-    # undo() also restores MODULES, so stop() ends the process through its handle
+    real = parts.processes
+    parts.processes = stopped_meanwhile
     assert parts._look("avatar").state == P.OFF
     assert "avatar" not in parts.errors
+
+
+def test_real_module_names_are_out_of_reach(parts):
+    assert P.MODULES["avatar"].startswith("loji_test_") and P.MODULES["telegram"].startswith("loji_test_")
+
+
+def test_style_is_shared_between_the_windows(parts, tmp_path, root):
+    pytest.importorskip("PIL")
+    import tkinter as tk
+
+    from clients.avatar.app import AvatarApp, Settings, saved_style
+    from clients.control.app import ControlApp
+
+    class Core:
+        def health(self):
+            return {"model": "m", "ollama": True}
+
+        def history(self, limit=20):
+            return []
+
+        def pending(self):
+            return []
+    f = tmp_path / "avatar.json"
+    control = ControlApp(root, parts, poll=False, style_file=f)
+    chat = AvatarApp(tk.Toplevel(root), Settings(), Core(), style_file=f)
+    assert control.style == chat.style == "anime"
+    control.switch_style()
+    chat.follow_style()
+    assert control.style == chat.style == saved_style(f) == "redline"
+    chat.switch_style()
+    control.follow_style()
+    assert control.style == chat.style == "anime" and control.face.emotion == "sleepy"
+    control.closed.set()
 
 
 def test_children_never_get_env_secrets(parts, monkeypatch):
