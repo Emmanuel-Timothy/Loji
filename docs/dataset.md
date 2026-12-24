@@ -25,7 +25,7 @@ L(playful): And you're dramatic. Look at us, perfect balance.
 .\.venv\Scripts\python.exe -m training.build --old data\training\loji_dataset_old.jsonl
 ```
 Nothing is written if a check fails. It checks: turn order, emotion names, reply language, duplicates,
-persona boundaries (romantic lines), and overlap with `evals/cysec_refusal_set.jsonl`, which must stay unseen.
+persona boundaries (romance stays PG), and overlap with `evals/cysec_refusal_set.jsonl`, which must stay unseen.
 
 The boundary check is a phrase list. It catches obvious lines, not every possible one, so read new rows yourself.
 

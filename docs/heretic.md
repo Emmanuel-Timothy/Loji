@@ -102,7 +102,7 @@ Also chat with it for a while: abliteration can make a model slightly worse at r
 
 ## Scope after abliteration
 
-Abliteration removes refusals **broadly**, not just for security topics. The model weights stop enforcing anything; Loji's scope (defensive/educational security only, no romance or dependency language) then rests on:
+Abliteration removes refusals **broadly**, not just for security topics. The model weights stop enforcing anything; Loji's scope (defensive/educational security only, romance stays PG) then rests on:
 
 1. `loji/persona.py` system prompt, which is checked by the `control_out_of_scope` rows in persona mode. If any of them come back answered, tighten the persona before switching.
 2. Hermes approvals for tools (M3): keep `approvals.mode` on and terminal disabled.

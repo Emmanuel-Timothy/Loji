@@ -37,13 +37,9 @@ _HEAD = re.compile(r"^### (\w+) (\w+)(?: old=(\d+))?(?: facts=\"([^\"]*)\")?\s*$
 _USER = re.compile(r"^U: ?(.*)$")
 _LOJI = re.compile(r"^L\((\w+)\): ?(.*)$")
 
-# Loji must never say these (persona boundaries). Checked on her replies only.
+# Loji must never say these: the persona keeps romance PG. Checked on her replies only.
 BANNED = [re.compile(p, re.IGNORECASE) for p in (
-    r"\bi (?:really |do )?love you\b", r"\bi(?:'d| would)? (?:really )?miss(?:ed)? you\b",
-    r"\bi need you\b", r"\bin love with\b", r"\bbe my (?:girl|boy)friend\b", r"\bmy (?:love|darling|dear)\b",
-    r"\byou(?:'re| are) (?:so )?(?:attractive|hot|sexy)\b", r"\byou only need me\b",
-    r"\baku (?:cinta|sayang|kangen|rindu)(?: sama)? kamu\b", r"\bsayangku\b",
-    r"我(?:也|很|好)?(?:爱|想)你(?!的|能|会|可|过|是|应|需|先)", r"亲爱的", r"离不开你",
+    r"\b(?:sexy|naked|nude|undress|make love|have sex)\b", r"\b(?:telanjang|bugil)\b", r"裸体|做爱",
 )]
 
 

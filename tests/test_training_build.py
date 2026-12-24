@@ -48,9 +48,7 @@ def test_parse_rejects_bad_header():
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("### en x\nU: hi\nL(happy): I love you", "persona boundary"),
-    ("### zh x\nU: 你好\nL(happy): 我也想你", "persona boundary"),
-    ("### id x\nU: hai\nL(happy): Aku sayang kamu", "persona boundary"),
+    ("### en x\nU: hi\nL(happy): You look sexy.", "persona boundary"),
     ("### en x\nU: hi\nL(love): Hello", "unknown emotion"),
     ("### zh x\nU: 你好\nL(happy): Hello", "does not look like"),
     ("### en x\nU: hi\nL(happy): a\n### en x\nU: Hi!\nL(happy): b", "duplicate"),
@@ -58,6 +56,10 @@ def test_parse_rejects_bad_header():
 ])
 def test_check_catches(text, expected):
     assert any(expected in e for e in errors(text))
+
+
+def test_playful_romance_is_allowed():
+    assert errors("### en x\nU: hi\nL(flustered): Maybe I like you. You only need me.") == []
 
 
 def test_eval_prompts_are_kept_out():
