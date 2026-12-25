@@ -63,7 +63,8 @@ class Renderer(ABC):
 ```
 
 Built in:
-- `anime` (default): white-haired Loji in full colour, drawn in code (`renderers/anime.py`). Needs Pillow.
+- `anime` (default): white-haired Loji in full colour, drawn in code (`renderers/anime.py`). Needs Pillow. Her head tilts a little with
+  the emotion; the angles are in `TILT` in that file.
 - `redline`: the same drawing as glowing red lines on black. Needs Pillow.
 - `face`: drawn on a canvas, parameter-tweened (`expressions.py` holds the numbers per emotion).
 - `sprites`: one image per emotion. Set `renderer: sprites` and `sprite_dir` in `config.yaml`.
