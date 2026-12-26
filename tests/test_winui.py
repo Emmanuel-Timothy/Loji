@@ -11,7 +11,7 @@ if sys.platform != "win32" or os.getenv("LOJI_UI_TESTS") != "1":
 
 from loji.apps import App, AppError, Apps, Window  # noqa: E402
 from loji.db import Store  # noqa: E402
-from loji.winui import WinUI, package_of  # noqa: E402
+from loji.winui import WinUI, package_of, user32  # noqa: E402
 
 LIST = """
 apps:
@@ -42,8 +42,10 @@ def test_notepad_type_enter_and_close(apps):
     seen = apps.look_at_app("Notepad")
     print(seen)
     text = "halo Timothy, 你好 100%\nline two"
-    print(apps.type_text("Notepad", text, press_enter=True))
-    apps.type_text("Notepad", "end")
+    out = apps.type_text("Notepad", text, press_enter=True)
+    assert "exactly as given" in out, out
+    out = apps.type_text("Notepad", "iii end: " + "the quick brown fox " * 10)
+    assert "exactly as given" in out and "new page" not in out, out
     seen = apps.look_at_app("Notepad")
     print(seen)
     assert "halo Timothy, 你好 100%" in seen and "line two" in seen and "end" in seen
@@ -63,6 +65,34 @@ def test_calculator_buttons(apps):
     seen = apps.look_at_app("Calculator")
     print(seen)
     assert "8" in seen.split("Text on screen:")[1]
+
+
+def test_calculator_typed_sum_and_minimised(apps):
+    apps.open_app("Calculator")
+    assert 'type_text "12+7="' in apps.look_at_app("Calculator")
+    out = apps.type_text("Calculator", "12+7=")
+    print(out)
+    assert "19" in out
+    win = apps._window(apps._app("Calculator"))
+    user32.ShowWindow(win.hwnd, 6)
+    assert user32.IsIconic(win.hwnd)
+    assert "already open" in apps.open_app("Calculator")
+    user32.ShowWindow(win.hwnd, 6)
+    assert "19" in apps.look_at_app("Calculator")
+
+
+def test_existing_note_stays_untouched(apps, tmp_path):
+    note = tmp_path / "mine.txt"
+    note.write_text("my own note")
+    subprocess.Popen(["notepad.exe", str(note)])
+    time.sleep(3)
+    apps.look_at_app("Notepad")
+    out = apps.type_text("Notepad", "halo from Loji")
+    print(out)
+    assert "new page" in out
+    seen = apps.look_at_app("Notepad")
+    assert "halo from Loji" in seen and "my own note" not in seen
+    assert note.read_text() == "my own note"
 
 
 def test_start_menu_name_is_enough(apps):

@@ -55,6 +55,9 @@ RISKY = re.compile(
     r"|发送|回复|发布|分享|提交|删除|移除|丢弃|不保存|卸载|安装|更新|重置|覆盖|替换|支付|付款|购买|下单|订阅|转账|"
     r"确认|确定|同意|允许|继续|^是|关闭|退出|注销|关机|重启|清空|打印|呼叫|加入|运行|执行", re.IGNORECASE)
 
+# "Write something" goes into a new page here (Ctrl+N), never into a note that was already open.
+NEW_PAGE = {"notepad"}
+
 EDITABLE = {"edit", "document", "combobox"}
 KEYS = {"enter", "tab", "escape", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
         "ctrl+z", "ctrl+s", "ctrl+f", "ctrl+n"}
@@ -178,6 +181,7 @@ class Apps:
         self.ui, self.store, self.path, self.sleep = ui, store, path, sleep
         self.seen: dict[str, tuple[int, list[Element]]] = {}   # app -> window, numbered controls
         self.typed: dict[str, str] = {}
+        self.wrote: dict[str, str] = {}      # app -> the document as Loji left it
         self.lock = threading.Lock()
 
     def _app(self, name: str, use: bool = True) -> App:
@@ -239,13 +243,20 @@ class Apps:
             out.append(f"({len(shown) - MAX_CONTROLS} more controls. Use find='word' to search them.)")
         if q and not shown:
             out.append(f"No control matches '{find}'.")
-        text = " | ".join(dict.fromkeys(e.name for e in texts if not q or q in e.name.lower()))
+        text = self._words(e for e in texts if not q or q in e.name.lower())
+        if not app.ask_before_enter and controls and not any(e.kind in EDITABLE for e in controls):
+            out.append('No text field here, but type_text without a number types straight into this window. '
+                       'That is faster than clicking: for a sum, type_text "12+7=".')
         if text:
             out.append("Text on screen: " + text[:MAX_TEXT] + ("..." if len(text) > MAX_TEXT else ""))
         if not elements:
             out.append("This app doesn't show its buttons to other programs (common for games), so Loji can open it "
                        "but not use it. Tell Timothy that.")
         return "\n".join(out)
+
+    @staticmethod
+    def _words(texts) -> str:
+        return " | ".join(dict.fromkeys(e.name for e in texts))
 
     @staticmethod
     def _line(i: int, e: Element) -> str:
@@ -275,7 +286,7 @@ class Apps:
         return self._run(app, win, req, e)
 
     def type_text(self, name: str, text: str, number: int = 0, press_enter: bool = False,
-                  replace: bool = False) -> str:
+                  replace: bool = False, add_to_existing: bool = False) -> str:
         app = self._app(name)
         win = self._window(app)
         if not text or len(text) > MAX_TYPE:
@@ -296,18 +307,45 @@ class Apps:
             raise AppError("Loji never types into password fields. Timothy has to do that.")
         if e and e.kind not in EDITABLE:
             raise AppError(f"Number {number} is a {e.kind}, not a text field.")
+        note = ""
+        there = self.ui.read(e) if e and self._is_page(app, e) else ""
+        not_hers = bool(there.strip()) and there != self.wrote.get(app.name)
+        if not_hers and not replace and not add_to_existing and {_stem(p) for p in app.process} & NEW_PAGE:
+            win, e = self._new_page(app, win)
+            note, not_hers = " It is on a new page, the text that was open is untouched.", False
         req = {"action": "type", "text": text, "enter": bool(press_enter), "replace": bool(replace and e),
                "element": e.key() if e else None, "nth": self._nth(app, e) if e else 0}
         sends = app.ask_before_enter and (press_enter or "\n" in text or "\t" in text)
-        wipes = replace and e is not None and e.kind == "document" and e.value.strip()
-        if sends or wipes or (e is None and self._risky_focus(win)):
+        wipes = replace and not_hers
+        if sends or not_hers or (e is None and self._risky_focus(win)):
             what = f'Type "{self._clip(text)}"'
             if wipes:
                 what += ", replacing everything that is there now,"
+            elif not_hers:
+                what += " after the text that is already there"
             if press_enter:
                 what += " and press Enter"
             return self._ask(app, win, req, f"{what} in {app.name} (window: {win.title})")
-        return self._run(app, win, req, e)
+        return self._run(app, win, req, e) + note
+
+    @staticmethod
+    def _is_page(app: App, e: Element) -> bool:
+        return e.kind == "document" or bool({_stem(p) for p in app.process} & NEW_PAGE)
+
+    def _new_page(self, app: App, win: Window) -> tuple[Window, Element]:
+        if self.store.waiting_app_request():
+            raise AppError(WAITING)
+        self.ui.key(win, "ctrl+n")
+        for _ in range(10):
+            self.sleep(0.3)
+            win = self._window(app)
+            controls = [c for c in self.ui.look(win) if c.kind != "text"]
+            pages = [c for c in controls if c.kind in EDITABLE]
+            if len(pages) == 1 and not self.ui.read(pages[0]).strip():
+                self.seen[app.name] = (win.hwnd, controls)
+                return win, pages[0]
+        raise AppError(f"{app.name} already has text open and no empty page appeared, so nothing was typed. "
+                       "Tell Timothy.")
 
     def press_key(self, name: str, key: str) -> str:
         app = self._app(name)
@@ -354,7 +392,12 @@ class Apps:
     def _run(self, app: App, win: Window, req: dict, e: Element | None) -> str:
         if self.store.waiting_app_request():
             raise AppError(WAITING)
-        return self._do(app, win, req, e) + " Call look_at_app to see the result."
+        done = self._do(app, win, req, e)
+        if req["action"] == "type" and e is None:    # a calculator: show the result right away
+            return f"{done} On screen now: {self._words(c for c in self.ui.look(win) if c.kind == 'text')[:MAX_TEXT]}"
+        if req["action"] == "type":
+            return done
+        return done + " Call look_at_app to see the result."
 
     def _do(self, app: App, win: Window, req: dict, e: Element | None) -> str:
         act = req["action"]
@@ -362,9 +405,13 @@ class Apps:
             self.ui.click(win, e)
             done = f'Clicked "{e.name or "the button"}" in {app.name}.'
         elif act == "type":
-            self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+            checked = self.ui.type(win, e, req["text"], req["replace"], req["enter"])
             self.typed[app.name] = req["text"]
             done = f"Typed the text in {app.name}{' and pressed Enter' if req['enter'] else ''}."
+            if e:
+                done += " Checked: it is there exactly as given." if checked else " Couldn't read it back to check."
+                if self._is_page(app, e) and checked:
+                    self.wrote[app.name] = self.ui.read(e)
         elif act == "key":
             self.ui.key(win, req["key"])
             done = f"Pressed {req['key']} in {app.name}."
@@ -440,10 +487,12 @@ def build_server(apps: Apps):
         return answer(apps.click, app, number)
 
     @server.tool()
-    def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False) -> str:
-        """Type text into a field. number: the field from look_at_app (0 = the only field). It adds to the end;
-        replace=true clears the field first."""
-        return answer(apps.type_text, app, text, number, press_enter, replace)
+    def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False,
+                  add_to_existing: bool = False) -> str:
+        """Type text into a field. number: the field from look_at_app (0 = the only field). In Notepad it goes on
+        a new page if another text is open; add_to_existing=true adds to that text instead. replace=true clears the
+        field first. The answer says whether the text arrived correctly."""
+        return answer(apps.type_text, app, text, number, press_enter, replace, add_to_existing)
 
     @server.tool()
     def press_key(app: str, key: str) -> str:
