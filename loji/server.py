@@ -12,8 +12,9 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,8 @@ from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient
 from .persona import APP_DONE, EMOTIONS, TOOLS_REMINDER, build_system_prompt, parse_reply
 from .switches import read_tools_switch
+from .voice.engine import VoiceEngine
+from .voice.models import Installer, VoiceError, all_installed
 
 log = logging.getLogger("uvicorn.error")
 
@@ -53,13 +56,23 @@ class ConfirmIn(BaseModel):
     approve: bool
 
 
+class SpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    part: int | None = Field(default=None, ge=0)    # one sentence of the reply; None = all of it
+    format: Literal["wav", "ogg"] = "wav"
+
+
 class FactIn(BaseModel):
     fact: str = Field(min_length=1, max_length=1000)
 
 
 def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
-               hermes: HermesClient | None = None, apps: Apps | None = None) -> FastAPI:
+               hermes: HermesClient | None = None, apps: Apps | None = None,
+               voice: VoiceEngine | None = None) -> FastAPI:
     cfg = cfg or load_config()
+    voice = voice or VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_chinese_speaker,
+                                 cfg.voice_speed, cfg.voice_threads)
+    installer = Installer(cfg.voice_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -162,7 +175,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         h = app.state.hermes
         return {"status": "ok", "model": cfg.model_name, "ollama": app.state.llm.ping(),
                 "think": cfg.think, "tools_enabled": tools_on(),
-                "hermes": (h.ping() if h else None), "emotions": list(EMOTIONS)}
+                "hermes": (h.ping() if h else None), "voice": all_installed(cfg.voice_dir),
+                "emotions": list(EMOTIONS)}
 
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
@@ -234,6 +248,49 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
     @app.delete("/history")
     def clear_history(session_id: str = "default"):
         return {"deleted": app.state.store.clear_session(session_id)}
+
+    # -- voice -----------------------------------------------------------------
+    @app.get("/voice")
+    def voice_status(size: bool = False):
+        return installer.status(size)
+
+    @app.post("/voice/install")
+    def voice_install():
+        installer.start()
+        return installer.status()
+
+    @app.post("/voice/warm-up")
+    def voice_warm_up():
+        """Load the listening model while the user is still talking."""
+        try:
+            voice.warm_up()
+        except VoiceError as e:
+            raise HTTPException(503, str(e))
+        return {"ok": True}
+
+    @app.post("/voice/speak")
+    def voice_speak(body: SpeakIn):
+        """Audio of the reply. X-Parts says how many sentences there are; past the last one: 204."""
+        try:
+            data, parts = voice.speak(body.text, body.part, body.format)
+        except VoiceError as e:
+            raise HTTPException(503, str(e))
+        if not data:
+            return Response(status_code=204, headers={"X-Parts": str(parts)})
+        return Response(data, media_type=f"audio/{body.format}", headers={"X-Parts": str(parts)})
+
+    @app.post("/voice/listen")
+    async def voice_listen(request: Request):
+        """Body = a WAV or OGG/Opus recording. Nothing is stored."""
+        data = bytearray()
+        async for block in request.stream():
+            data += block
+            if len(data) > 25_000_000:
+                raise HTTPException(413, "that recording is too big")
+        try:
+            return await run_in_threadpool(voice.listen, bytes(data))
+        except VoiceError as e:
+            raise HTTPException(503, str(e))
 
     @app.get("/facts")
     def list_facts():

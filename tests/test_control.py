@@ -202,6 +202,9 @@ def test_style_is_shared_between_the_windows(parts, tmp_path, root):
 
         def pending(self):
             return []
+
+        def voice_status(self):
+            return {"installed": False, "installing": False, "progress": "", "error": ""}
     f = tmp_path / "avatar.json"
     control = ControlApp(root, parts, poll=False, style_file=f)
     chat = AvatarApp(tk.Toplevel(root), Settings(), Core(), style_file=f)
@@ -247,3 +250,17 @@ def test_summary():
     st.update(core=P.Status(P.RUNNING), ollama=P.Status(P.RUNNING))
     assert summary(st)[0] == "Loji is on"
     assert "problem" in summary({**st, "telegram": P.Status(P.FAILED)})[0]
+
+
+def test_voice_switch(root, parts, tmp_path):
+    from clients.control.app import ControlApp
+    app = ControlApp(root, parts, poll=False, style_file=tmp_path / "avatar.json")
+    assert app.voice_var.get() is True
+    app.voice_var.set(False)
+    app.set_voice()
+    assert parts.voice_on() is False and app.notice.cget("text") == ""
+    app.voice_var.set(True)
+    app.set_voice()
+    assert parts.voice_on() is True and "Get voice" in app.notice.cget("text")
+    app.quit = lambda: None
+    app.closed.set()

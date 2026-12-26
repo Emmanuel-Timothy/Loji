@@ -22,7 +22,7 @@ Two styles: full colour and red line on black. Switch any time with **F2** or th
 picture; the choice is saved in `data/avatar.json` and wins over `renderer` in `config.yaml`
 (`--renderer` wins over both).
 
-Keys: Enter = send, Esc = clear input, **F1 = emotion test panel** (every
+Keys: Enter = send, **F3 = talk to her** ([voice.md](voice.md)), Esc = clear input and hush her, **F1 = emotion test panel** (every
 emotion and state as a button, like the old test window), Ctrl+T = always on top.
 Click her face to poke her.
 

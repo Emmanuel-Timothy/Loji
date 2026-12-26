@@ -22,13 +22,17 @@ class LojiClient:
 
     def _req(self, method: str, path: str, body: dict | None = None, timeout: float | None = None):
         data = json.dumps(body).encode("utf-8") if body is not None else None
+        return json.loads(self._raw(method, path, data, timeout=timeout).decode("utf-8") or "null")
+
+    def _raw(self, method: str, path: str, data: bytes | None = None,
+             content_type: str = "application/json; charset=utf-8", timeout: float | None = None) -> bytes:
         req = urllib.request.Request(self.base + path, data=data, method=method)
-        req.add_header("Content-Type", "application/json; charset=utf-8")
+        req.add_header("Content-Type", content_type)
         if self.token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
-                return json.loads(r.read().decode("utf-8") or "null")
+                return r.read()
         except urllib.error.HTTPError as e:
             try:
                 detail = json.loads(e.read().decode("utf-8")).get("detail", "")
@@ -58,3 +62,22 @@ class LojiClient:
 
     def pending(self) -> list[dict]:
         return self._req("GET", "/pending" + self._q(), timeout=10)["pending"]
+
+    # -- voice (the speech models run in the core) -----------------------------
+    def voice_status(self, size: bool = False) -> dict:
+        return self._req("GET", "/voice" + ("?size=true" if size else ""), timeout=60 if size else 5)
+
+    def voice_install(self) -> dict:
+        return self._req("POST", "/voice/install", timeout=10)
+
+    def voice_warm_up(self) -> dict:
+        return self._req("POST", "/voice/warm-up", timeout=120)
+
+    def voice_speak(self, text: str, part: int | None = None, fmt: str = "wav") -> bytes:
+        """Audio of one sentence, or of everything when part is None. Empty = nothing (more) to say."""
+        body = {"text": text, "part": part, "format": fmt}
+        return self._raw("POST", "/voice/speak", json.dumps(body).encode("utf-8"))
+
+    def voice_listen(self, audio: bytes) -> str:
+        reply = self._raw("POST", "/voice/listen", audio, "application/octet-stream")
+        return json.loads(reply.decode("utf-8"))["text"]

@@ -51,13 +51,14 @@ Window 2 shows `@your_bot polling; only Telegram user 123456789 is answered ...`
 |---|---|
 | `/status` | core, model, Ollama, tools state |
 | `/tools on` / `off` / `auto` | tools for Telegram until the bot restarts (`auto` = `agent.enabled`) |
+| `/voice on` / `off` / `auto` | voice answers until the bot restarts (`auto` = when you send a voice message), see [voice.md](voice.md) |
 | `/pending` | re-show an action waiting for approval |
 | `/help` | |
 
 While an action waits for approval, new messages get "still waiting for your OK" and the buttons again (the core blocks new chat on that session until you decide). Hermes denies on its own after its approval timeout (300 s); pressing an old button then says "already handled or expired".
 
 ## Settings (`config.yaml` -> `telegram:`)
-`session_id`, `use_tools`, `show_emotion`, `poll_timeout`, `skip_older_than_minutes` (messages you sent while the bot was off are skipped, so it doesn't answer a backlog hours later).
+`session_id`, `use_tools`, `show_emotion`, `voice_replies`, `poll_timeout`, `skip_older_than_minutes` (messages you sent while the bot was off are skipped, so it doesn't answer a backlog hours later).
 
 `.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_ID`, optional `TELEGRAM_PROXY` (e.g. `http://127.0.0.1:7890`) if your network blocks api.telegram.org.
 

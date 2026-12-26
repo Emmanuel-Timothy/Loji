@@ -174,6 +174,21 @@ class FakeClient:
                     "pending_action": {"run_id": "r1", "summary": "rm old"}}
         return {"reply": "Aku senang!", "emotion": "warm"}
 
+    voice = {"installed": False, "installing": False, "progress": "", "error": ""}
+
+    def voice_status(self, size=False):
+        return {**self.voice, "download_mb": 1234} if size else self.voice
+
+    def voice_install(self):
+        self.voice = {**self.voice, "installed": True}
+        return {"installed": False, "installing": True, "progress": "Listening 10%", "error": ""}
+
+    def voice_warm_up(self):
+        return {"ok": True}
+
+    def voice_listen(self, audio):
+        return audio.decode()
+
     def confirm(self, run_id, approve):
         return {"reply": "Done." if approve else "Okay, left it.", "emotion": "happy"}
 
@@ -214,6 +229,79 @@ def test_app_chat_flow(root):
     app.entry.delete(0, "end"); app.entry.insert(0, "down"); app.send()
     _pump(app, root, 2, lambda: app.state == "error")
     assert app.state == "error" and not app.busy
+
+
+class FakeEars:
+    active = False
+
+    def start(self, on_done):
+        self.active, self.on_done = True, on_done
+
+    def finish(self):
+        self.active = False
+        self.on_done(b"halo lewat suara")
+
+    def cancel(self):
+        self.active = False
+
+
+class FakeSpeaker:
+    active, level = False, 0.6
+
+    def __init__(self):
+        self.said = []
+
+    def say(self, text):
+        self.said.append(text)
+        self.active = True
+
+    def stop(self):
+        self.active = False
+
+
+def test_voice_download_talking_and_hushing(root, tmp_path):
+    from clients.avatar.app import AvatarApp, Settings
+    from loji.voice import read_voice_switch, write_voice_switch
+    fc = FakeClient()
+    app = AvatarApp(root, replace(Settings(), chars_per_second=500), fc, data_dir=tmp_path)
+    app.ears, app.speaker = FakeEars(), FakeSpeaker()
+    log = lambda: app.log.get("1.0", "end")
+    _pump(app, root, 2, lambda: "earlier" in log())
+    assert app.voice_btn.cget("text") == "Get voice"
+    app.listen()                                                    # nothing is downloaded without a second click
+    _pump(app, root, 2, lambda: "1,234 MB" in log())
+    assert not app.ears.active and app.next_install_check is None
+    app.toggle_voice()
+    _pump(app, root, 2, lambda: "10%" in app.voice_btn.cget("text"))
+    _pump(app, root, 4, lambda: app.voice_ready)
+    assert "My voice is ready" in log() and app.voice_btn.cget("text") == "Voice on"
+
+    app.listen()
+    assert app.ears.active and app.state == "listening" and app.talk_btn.cget("text") == "Done"
+    _pump(app, root, 0.2)
+    assert app.state == "listening"
+    app.listen()                                                    # Done: stop early
+    _pump(app, root, 3, lambda: app.speaker.said)
+    assert fc.sent == ["halo lewat suara"] and app.speaker.said == ["Aku senang!"]
+    _pump(app, root, 0.5)
+    assert app.state == "speaking" and app.talk > 0.4                # text is out, she's still talking
+    app._escape()
+    _pump(app, root, 1, lambda: app.state == "idle")
+    assert app.state == "idle" and app.talk == 0.0
+
+    app.listen()
+    app._escape()
+    assert not app.busy and app.state == "idle" and app.talk_btn.cget("text") == "Talk"
+    app._on_heard(None)
+    assert "didn't hear" in log()
+
+    app.toggle_voice()
+    assert read_voice_switch(tmp_path / "voice.json") is False
+    app.speak("quiet", "happy")
+    assert app.speaker.said == ["Aku senang!"]
+    write_voice_switch(tmp_path / "voice.json", True)               # the control window switches it on
+    app.follow_voice()
+    assert app.voice_on and app.voice_btn.cget("text") == "Voice on"
 
 
 def test_switching_styles_keeps_the_mood_and_is_remembered(root, tmp_path):
