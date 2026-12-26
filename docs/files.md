@@ -14,7 +14,7 @@ Not supported: old `.doc`/`.xls`/`.ppt`, ZIP, HEIC, audio, video, and PDFs with 
 
 Limits: 20 MB per file (Telegram's own limit for bots), 10 files and 40 MB per message.
 
-## Setup (once, about 3.3 GB)
+## Setup (once, a 3 to 4 GB download)
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ollama pull qwen3-vl:4b-instruct
