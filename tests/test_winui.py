@@ -70,7 +70,7 @@ def test_calculator_buttons(apps):
 def test_calculator_typed_sum_and_minimised(apps):
     apps.open_app("Calculator")
     assert 'type_text "12+7="' in apps.look_at_app("Calculator")
-    out = apps.type_text("Calculator", "12+7=")
+    out = apps.type_text("Calculator", "12+7=", press_enter=True)
     print(out)
     assert "19" in out
     win = apps._window(apps._app("Calculator"))
@@ -81,18 +81,18 @@ def test_calculator_typed_sum_and_minimised(apps):
     assert "19" in apps.look_at_app("Calculator")
 
 
-def test_existing_note_stays_untouched(apps, tmp_path):
+@pytest.mark.parametrize("mine", ["my own note", ""])
+def test_existing_note_stays_untouched(apps, tmp_path, mine):
     note = tmp_path / "mine.txt"
-    note.write_text("my own note")
+    note.write_text(mine)
     subprocess.Popen(["notepad.exe", str(note)])
     time.sleep(3)
-    apps.look_at_app("Notepad")
-    out = apps.type_text("Notepad", "halo from Loji")
+    out = apps.type_text("Notepad", "halo from Loji", replace=True)     # what the model really sends
     print(out)
     assert "new page" in out
     seen = apps.look_at_app("Notepad")
     assert "halo from Loji" in seen and "my own note" not in seen
-    assert note.read_text() == "my own note"
+    assert note.read_text() == mine
 
 
 def test_start_menu_name_is_enough(apps):

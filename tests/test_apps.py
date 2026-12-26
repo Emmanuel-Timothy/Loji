@@ -18,6 +18,12 @@ apps:
     aliases: [notes]
     open: notepad.exe
     ask_before_enter: false
+  - name: Sums
+    open: calc.exe
+    ask_before_enter: false
+  - name: Paper
+    open: paper.exe
+    ask_before_enter: false
   - name: Chat
     open: chat.exe
   - name: Chrome
@@ -62,7 +68,7 @@ class FakeUI:
     def key(self, win, key):
         self.log.append(("key", key))
         if key == "ctrl+n" and self.new_page:
-            self.elements = [Element("Text", "document")]
+            self.elements, self.title = [Element("Text", "document")], "Untitled - Notepad"
 
     def close(self, win):
         self.log.append(("close", win.hwnd))
@@ -145,7 +151,7 @@ def test_look_click_type(t):
     assert '1. edit "Message"' in seen and "hello there" in seen and "hunter2" not in seen
     assert "Send" not in a.look_at_app("Notepad", find="bold") and '3. button "Bold"' in a.look_at_app("Notepad", "bold")
     a.click("Notepad", 3)
-    a.type_text("Notepad", "hi", 1, press_enter=True)
+    a.type_text("Notepad", "hi", 1, press_enter=True)      # an empty untitled page is used as it is
     assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi", False, True)]
     with pytest.raises(AppError, match="password"):
         a.type_text("Notepad", "x", 5)
@@ -195,35 +201,41 @@ def test_enter_on_a_selected_risky_button_asks(t):
 def test_replacing_a_document_asks(t):
     a, ui, store = t
     ui.elements = [Element("Text", "document", value="my novel")]
+    a.open_app("Paper")
+    for args in ({}, {"replace": True}):      # without looking first
+        assert a.type_text("Paper", "x", **args).startswith("NOT DONE YET")
+        store.drop_unasked_app_requests()
+    ui.log.clear()
     a.open_app("Notepad")
-    a.look_at_app("Notepad")
-    assert a.type_text("Notepad", "x", replace=True).startswith("NOT DONE YET")
-    store.drop_unasked_app_requests()
     assert a.type_text("Notepad", "x", add_to_existing=True).startswith("NOT DONE YET")
     assert "after the text" in store.waiting_app_request()[1]["summary"] and len(ui.log) == 1
 
 
-def test_open_notes_are_never_typed_into(t):
+@pytest.mark.parametrize("text", ["my novel", ""])
+@pytest.mark.parametrize("args", [{}, {"replace": True}])
+def test_open_notes_are_never_typed_into(t, text, args):
     a, ui, store = t
-    mine = ui.elements = [Element("Text", "document", value="my novel")]
+    mine = ui.elements = [Element("Text", "document", value=text)]
+    ui.title = "novel.txt - Notepad"
     a.open_app("Notepad")
-    a.look_at_app("Notepad")
     ui.new_page = False                        # e.g. a dialog came up instead
     with pytest.raises(AppError, match="nothing was typed"):
-        a.type_text("Notepad", "x", 1)
+        a.type_text("Notepad", "x", **args)
     ui.new_page = True
-    assert "new page" in a.type_text("Notepad", "halo", 1)
+    assert "new page" in a.type_text("Notepad", "halo", **args)
     a.type_text("Notepad", " again")           # her own text: goes on, no third page
-    assert mine[0].value == "my novel" and ui.elements[0].value == "halo again"
+    assert mine[0].value == text and ui.elements[0].value == "halo again"
     assert [x[0] for x in ui.log] == ["launch", "key", "key", "type", "type"]
 
 
 def test_calculator_types_a_sum_and_sees_the_result(t):
     a, ui, _ = t
     ui.elements = [Element("Five", "button"), Element("Display is 19", "text")]
-    a.open_app("Notepad")
-    assert "type_text" in a.look_at_app("Notepad")
-    assert "Display is 19" in a.type_text("Notepad", "12+7=")
+    a.open_app("Sums")
+    assert "type_text" in a.look_at_app("Sums")
+    assert "Display is 19" in a.type_text("Sums", "12+7=", press_enter=True)
+    assert ui.log[-1] == ("type", None, "12+7=", False, False)       # Enter would add 7 again
+    assert "Display is 19" in a.press_key("Sums", "escape")
 
 
 def test_core_answers_a_close_itself(tmp_path, t):

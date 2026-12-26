@@ -57,6 +57,7 @@ RISKY = re.compile(
 
 # "Write something" goes into a new page here (Ctrl+N), never into a note that was already open.
 NEW_PAGE = {"notepad"}
+UNTITLED = ("untitled", "tanpa judul", "tidak berjudul", "无标题")   # window title of a page that is no file yet
 
 EDITABLE = {"edit", "document", "combobox"}
 KEYS = {"enter", "tab", "escape", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
@@ -227,13 +228,8 @@ class Apps:
     def look_at_app(self, name: str, find: str = "") -> str:
         app = self._app(name)
         win = self._window(app)
-        elements = self.ui.look(win)
-        if len(elements) < 5:   # Electron apps build their tree only once somebody asks
-            self.sleep(1)
-            elements = self.ui.look(win)
+        elements, controls = self._look(app, win)
         texts = [e for e in elements if e.kind == "text"]
-        controls = [e for e in elements if e.kind != "text"]
-        self.seen[app.name] = (win.hwnd, controls)
         q = find.strip().lower()
         shown = [(i, e) for i, e in enumerate(controls, 1)
                  if not q or q in e.name.lower() or q in e.value.lower() or q in e.kind]
@@ -253,6 +249,15 @@ class Apps:
             out.append("This app doesn't show its buttons to other programs (common for games), so Loji can open it "
                        "but not use it. Tell Timothy that.")
         return "\n".join(out)
+
+    def _look(self, app: App, win: Window) -> tuple[list[Element], list[Element]]:
+        elements = self.ui.look(win)
+        if len(elements) < 5:   # Electron apps build their tree only once somebody asks
+            self.sleep(1)
+            elements = self.ui.look(win)
+        controls = [e for e in elements if e.kind != "text"]
+        self.seen[app.name] = (win.hwnd, controls)
+        return elements, controls
 
     @staticmethod
     def _words(texts) -> str:
@@ -298,8 +303,9 @@ class Apps:
         if number:
             e = self._element(app, win, number)
         else:
-            fields = [c for c in self.seen.get(app.name, (0, []))[1] if c.kind in EDITABLE and not c.password]
-            if len(fields) == 1 and self.seen[app.name][0] == win.hwnd:
+            # Always look first: the model often skips look_at_app, and typing blind would skip the checks below
+            fields = [c for c in self._look(app, win)[1] if c.kind in EDITABLE and not c.password]
+            if len(fields) == 1:
                 e = fields[0]
             elif fields or app.ask_before_enter:
                 raise AppError("Say which field: call look_at_app, then pass its number.")
@@ -310,9 +316,17 @@ class Apps:
         note = ""
         there = self.ui.read(e) if e and self._is_page(app, e) else ""
         not_hers = bool(there.strip()) and there != self.wrote.get(app.name)
-        if not_hers and not replace and not add_to_existing and {_stem(p) for p in app.process} & NEW_PAGE:
-            win, e = self._new_page(app, win)
-            note, not_hers = " It is on a new page, the text that was open is untouched.", False
+        if self._has_pages(app):
+            if e is None:
+                raise AppError(f"{app.name} shows no page to type on. Call look_at_app to see what it shows.")
+            hers = there.strip() and not not_hers
+            blank = not there.strip() and self._untitled(win)
+            # Also when the page is an empty file, or `replace` is set: the model sets that for no reason
+            if not hers and not blank and not add_to_existing:
+                win, e = self._new_page(app, win)
+                note, not_hers, replace = " It is on a new page, what was open is untouched.", False, False
+        elif e is None and text.endswith("="):
+            press_enter = False      # "12+7=" and then Enter would add 7 again
         req = {"action": "type", "text": text, "enter": bool(press_enter), "replace": bool(replace and e),
                "element": e.key() if e else None, "nth": self._nth(app, e) if e else 0}
         sends = app.ask_before_enter and (press_enter or "\n" in text or "\t" in text)
@@ -330,7 +344,15 @@ class Apps:
 
     @staticmethod
     def _is_page(app: App, e: Element) -> bool:
-        return e.kind == "document" or bool({_stem(p) for p in app.process} & NEW_PAGE)
+        return e.kind == "document" or Apps._has_pages(app)
+
+    @staticmethod
+    def _has_pages(app: App) -> bool:
+        return bool({_stem(p) for p in app.process} & NEW_PAGE)
+
+    @staticmethod
+    def _untitled(win: Window) -> bool:
+        return win.title.lower().startswith(UNTITLED)
 
     def _new_page(self, app: App, win: Window) -> tuple[Window, Element]:
         if self.store.waiting_app_request():
@@ -339,10 +361,10 @@ class Apps:
         for _ in range(10):
             self.sleep(0.3)
             win = self._window(app)
-            controls = [c for c in self.ui.look(win) if c.kind != "text"]
-            pages = [c for c in controls if c.kind in EDITABLE]
-            if len(pages) == 1 and not self.ui.read(pages[0]).strip():
-                self.seen[app.name] = (win.hwnd, controls)
+            if not self._untitled(win):     # still the old page, or a question about it
+                continue
+            pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
+            if len(pages) == 1 and not self.ui.read(pages[0]).strip() and self._window(app) == win:
                 return win, pages[0]
         raise AppError(f"{app.name} already has text open and no empty page appeared, so nothing was typed. "
                        "Tell Timothy.")
@@ -393,7 +415,7 @@ class Apps:
         if self.store.waiting_app_request():
             raise AppError(WAITING)
         done = self._do(app, win, req, e)
-        if req["action"] == "type" and e is None:    # a calculator: show the result right away
+        if e is None:    # a calculator, or a key: show the result right away
             return f"{done} On screen now: {self._words(c for c in self.ui.look(win) if c.kind == 'text')[:MAX_TEXT]}"
         if req["action"] == "type":
             return done
@@ -489,7 +511,7 @@ def build_server(apps: Apps):
     @server.tool()
     def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False,
                   add_to_existing: bool = False) -> str:
-        """Type text into a field. number: the field from look_at_app (0 = the only field). In Notepad it goes on
+        """Type text into a field, exactly the words Timothy gave, never translated. number: the field from look_at_app (0 = the only field). In Notepad it goes on
         a new page if another text is open; add_to_existing=true adds to that text instead. replace=true clears the
         field first. The answer says whether the text arrived correctly."""
         return answer(apps.type_text, app, text, number, press_enter, replace, add_to_existing)
