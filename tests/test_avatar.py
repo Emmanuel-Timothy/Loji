@@ -5,6 +5,7 @@ import threading
 import time
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -59,7 +60,9 @@ class _Fake(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if body["message"] == "busy":
+        if body.get("attachments"):
+            self._send(422, {"detail": f"I can't read {body['attachments'][0]['name']}."})
+        elif body["message"] == "busy":
             self._send(409, {"detail": "An action is waiting for approval"})
         else:
             self._send(200, {"reply": "Halo!", "emotion": "happy", "auth": self.headers.get("Authorization")})
@@ -83,6 +86,10 @@ def test_client_roundtrip_and_errors(fake_core):
         c.chat("busy")
     with pytest.raises(CoreError, match="can't reach"):
         LojiClient("http://127.0.0.1:1", timeout=2).health()
+    with pytest.raises(CoreError, match="^I can't read a.exe"):
+        c.chat("", attachments=[("a.exe", b"MZ")])
+    with pytest.raises(CoreError, match="can't open gone.txt"):
+        c.chat("", attachments=[("gone.txt", Path("/nowhere/gone.txt"))])
 
 
 # ---- Tk ----------------------------------------------------------------------
@@ -154,7 +161,7 @@ def test_sprite_renderer_fallbacks(root, tmp_path, use_pillow):
 
 class FakeClient:
     def __init__(self):
-        self.sent = []
+        self.sent, self.files = [], []
 
     def health(self):
         return {"model": "qwen3:8b", "ollama": True, "tools_enabled": False}
@@ -165,8 +172,9 @@ class FakeClient:
     def pending(self):
         return []
 
-    def chat(self, message, use_tools=None):
+    def chat(self, message, use_tools=None, attachments=None):
         self.sent.append(message)
+        self.files.append(attachments)
         if message == "down":
             raise CoreError("can't reach Loji core")
         if message == "delete":
@@ -214,6 +222,32 @@ def test_app_chat_flow(root):
     app.entry.delete(0, "end"); app.entry.insert(0, "down"); app.send()
     _pump(app, root, 2, lambda: app.state == "error")
     assert app.state == "error" and not app.busy
+
+
+def test_attaching_files(root, tmp_path, monkeypatch):
+    from clients.avatar import app as mod
+    f = tmp_path / "a very long file name for homework.pdf"
+    f.write_bytes(b"x")
+    fc = FakeClient()
+    app = mod.AvatarApp(root, mod.Settings(), fc)
+    monkeypatch.setattr(mod.filedialog, "askopenfilenames", lambda **k: (str(f), str(tmp_path / "missing.txt")))
+    app.choose_files()
+    assert app.files == [(f.name, f)] and "can't open missing.txt" in app.log.get("1.0", "end")
+    monkeypatch.setattr(mod, "clipboard_files", lambda: [("pasted.png", b"png")])
+    assert app._on_paste(None) == "break" and len(app.files_bar.winfo_children()) == 2
+    monkeypatch.setattr(mod, "clipboard_files", lambda: [])
+    assert app._on_paste(None) is None                     # text pastes as usual
+    app.add_files([("huge.bin", b"0" * (mod.MAX_FILE + 1))])
+    assert "too big" in app.log.get("1.0", "end") and len(app.files) == 2
+
+    app.entry.insert(0, "down"); app.send()                # fails: files and text come back
+    _pump(app, root, 2, lambda: app.state == "error")
+    assert len(app.files) == 2 and app.entry.get() == "down"
+    app._remove_file(0)
+    app.entry.delete(0, "end"); app.send()                 # a file alone is enough
+    _pump(app, root, 2, lambda: app.state == "speaking")
+    assert fc.sent[-1] == "" and fc.files[-1] == [("pasted.png", b"png")]
+    assert app.files == [] and "[pasted.png]" in app.log.get("1.0", "end")
 
 
 def test_switching_styles_keeps_the_mood_and_is_remembered(root, tmp_path):

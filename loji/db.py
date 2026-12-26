@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS pending_actions (
     summary     TEXT    NOT NULL,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id  INTEGER NOT NULL,
+    name        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    text        TEXT    NOT NULL,
+    note        TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 CREATE TABLE IF NOT EXISTS facts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     fact        TEXT    NOT NULL UNIQUE,
@@ -62,7 +71,24 @@ class Store:
         ).fetchall()
         return [dict(r) for r in reversed(rows)]
 
+    # files and pictures: only their text is kept, never the file itself
+    def add_attachments(self, message_id: int, items: list) -> None:
+        self.conn.executemany(
+            "INSERT INTO attachments (message_id, name, kind, text, note) VALUES (?, ?, ?, ?, ?)",
+            [(message_id, a.name, a.kind, a.text, a.note) for a in items])
+        self.conn.commit()
+
+    def attachments_for(self, message_ids: list[int]) -> dict[int, list[dict]]:
+        out: dict[int, list[dict]] = {}
+        marks = ",".join("?" * len(message_ids))
+        for r in self.conn.execute(f"SELECT message_id, name, kind, text, note FROM attachments "
+                                   f"WHERE message_id IN ({marks}) ORDER BY id", message_ids):
+            out.setdefault(r["message_id"], []).append(dict(r))
+        return out
+
     def clear_session(self, session_id: str) -> int:
+        self.conn.execute("DELETE FROM attachments WHERE message_id IN "
+                          "(SELECT id FROM messages WHERE session_id = ?)", (session_id,))
         cur = self.conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
         self.conn.commit()
         return cur.rowcount

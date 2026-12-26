@@ -14,22 +14,35 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from .attachments import MAX_BYTES, AttachmentError, read_all, render
 from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
-from .llm import LLMError, OllamaClient
-from .persona import EMOTIONS, TOOLS_REMINDER, build_system_prompt, parse_reply
+from .llm import LLMError, OllamaClient, VisionMissing
+from .persona import ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER, build_system_prompt, parse_reply
 from .switches import read_tools_switch
 
 log = logging.getLogger("uvicorn.error")
 
 
+class FileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    data: str = Field(max_length=MAX_BYTES * 4 // 3 + 200_000)   # base64; the exact limit gives a nicer error
+
+
 class ChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=20000)
+    message: str = Field(default="", max_length=20000)   # may be empty only with attachments
+    attachments: list[FileIn] = []
     session_id: str = Field(default="default", min_length=1, max_length=100)
     use_tools: bool | None = None   # None = the switch, else config agent.enabled
+
+    @model_validator(mode="after")
+    def something_to_answer(self):
+        if not self.message and not self.attachments:
+            raise ValueError("message is empty")
+        return self
 
 
 class PendingAction(BaseModel):
@@ -88,10 +101,24 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
                                    f"{_dt.date.today():%A, %d %B %Y}" if tools else None)
 
-    def history_for_model(session_id: str) -> list[dict]:
+    def with_files(message: str, files: list[dict], question: str, budget: int) -> tuple[str, int]:
+        text, used = render(files, question, budget, cfg.user_name)
+        return ATTACHMENTS_PROMPT.format(user=cfg.user_name, files=text,
+                                         message=message or NO_MESSAGE.format(user=cfg.user_name)), used
+
+    def history_for_model(session_id: str, question: str, budget: int) -> list[dict]:
+        """Past messages. Files in them share `budget` tokens, the newest first."""
+        store: Store = app.state.store
+        past = store.recent_messages(session_id, cfg.history_messages)
+        files = store.attachments_for([m["id"] for m in past])
+        filled = {}
+        for mid in sorted(files, reverse=True):
+            message = next(m["content"] for m in past if m["id"] == mid)
+            filled[mid], used = with_files(message, files[mid], question, budget)
+            budget = max(0, budget - used)
         out = []
-        for m in app.state.store.recent_messages(session_id, cfg.history_messages):
-            content = m["content"]
+        for m in past:
+            content = filled.get(m["id"], m["content"])
             if m["role"] == "assistant":  # show the model its own tag format
                 content = f"[emotion: {m['emotion'] or 'neutral'}]\n{content}"
             out.append({"role": m["role"], "content": content})
@@ -125,14 +152,34 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         if store.list_pending(body.session_id):
             raise HTTPException(409, "An action is waiting for approval: POST /chat/confirm first "
                                      "(GET /pending lists it).")
-        history = history_for_model(body.session_id)
+        files = []
+        if body.attachments:
+            try:
+                files = await run_in_threadpool(read_all, [(f.name, f.data) for f in body.attachments],
+                                                body.message, app.state.llm.look, cfg.vision_max_scans)
+            except AttachmentError as e:
+                raise HTTPException(422, str(e))
+            except VisionMissing as e:
+                raise HTTPException(503, str(e))
+            except LLMError as e:
+                raise HTTPException(502, str(e))
+        message, budget = body.message, cfg.attachment_tokens
+        if files:
+            message, used = with_files(message, [vars(f) for f in files], body.message, budget)
+            budget = max(0, budget - used)
+        history = history_for_model(body.session_id, body.message, budget)
+
+        def store_user_message() -> None:
+            mid = store.add_message(body.session_id, "user", body.message)
+            if files:
+                store.add_attachments(mid, files)
 
         if use_tools:
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             try:
                 result = await run_in_threadpool(app.state.hermes.start,
-                                                 body.message + TOOLS_REMINDER.format(user=cfg.user_name),
+                                                 message + TOOLS_REMINDER.format(user=cfg.user_name),
                                                  system_prompt(tools=True),
                                                  history)
             except HermesUnavailable as e:
@@ -140,17 +187,17 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             except HermesError as e:
                 raise HTTPException(502, str(e))
             else:
-                store.add_message(body.session_id, "user", body.message)
+                store_user_message()
                 return finish(body.session_id, result, used_tools=True)
 
         messages = [{"role": "system", "content": system_prompt()}, *history,
-                    {"role": "user", "content": body.message}]
+                    {"role": "user", "content": message}]
         try:
             result = await run_in_threadpool(app.state.llm.chat, messages)
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
-        store.add_message(body.session_id, "user", body.message)
+        store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id)
 
@@ -178,8 +225,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
     @app.get("/history")
     def history(session_id: str = "default", limit: int = 50):
-        return {"session_id": session_id,
-                "messages": app.state.store.recent_messages(session_id, max(1, min(limit, 500)))}
+        messages = app.state.store.recent_messages(session_id, max(1, min(limit, 500)))
+        files = app.state.store.attachments_for([m["id"] for m in messages])
+        for m in messages:
+            m["attachments"] = [{"name": f["name"], "kind": f["kind"]} for f in files.get(m["id"], [])]
+        return {"session_id": session_id, "messages": messages}
 
     @app.delete("/history")
     def clear_history(session_id: str = "default"):

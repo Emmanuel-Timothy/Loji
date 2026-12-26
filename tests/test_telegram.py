@@ -30,12 +30,18 @@ class FakeAPI:
     def send_typing(self, chat_id):
         pass
 
+    def download(self, file_id):
+        if file_id == "gone":
+            raise TelegramError("download: 404")
+        return f"bytes of {file_id}".encode()
+
 
 class FakeCore:
     def __init__(self):
-        self.pending_items, self.chats, self.confirms = [], [], []
+        self.pending_items, self.chats, self.confirms, self.files = [], [], [], []
 
-    def chat(self, message, use_tools=None):
+    def chat(self, message, use_tools=None, attachments=None):
+        self.files.append(attachments)
         self.chats.append((message, use_tools))
         if self.pending_items:
             raise CoreError("HTTP 409: An action is waiting for approval")
@@ -141,9 +147,57 @@ def test_commands(bot):
 def test_core_down_and_non_text(bot):
     bot.handle(msg("down"))
     assert bot.api.sent[-1]["text"].startswith("⚠️")
-    u = msg("x"); del u["message"]["text"]; u["message"]["photo"] = [{}]
+    u = msg("x"); del u["message"]["text"]; u["message"]["location"] = {}
     bot.handle(u)
-    assert "only read text" in bot.api.sent[-1]["text"]
+    assert "not this kind of message" in bot.api.sent[-1]["text"]
+
+
+def attached(uid=ME, update_id=1, **fields):
+    u = msg("x", uid=uid)
+    del u["message"]["text"]
+    u["message"].update(fields)
+    return {**u, "update_id": update_id}
+
+
+def test_pictures_and_documents(bot):
+    bot.handle(attached(photo=[{"file_id": "small"}, {"file_id": "large"}], caption="apa ini?"))
+    assert bot.client.chats[-1] == ("apa ini?", None) and bot.client.files[-1] == [("photo1.jpg", b"bytes of large")]
+    assert bot.api.sent[-1]["text"] == "😊 Halo Timothy!"
+    bot.handle(attached(document={"file_id": "d", "file_name": "tugas.pdf", "file_size": 10}))
+    assert bot.client.chats[-1][0] == "" and bot.client.files[-1] == [("tugas.pdf", b"bytes of d")]
+
+    asked = len(bot.client.chats)
+    bot.handle(attached(document={"file_id": "d", "file_name": "film.mkv", "file_size": 21 * 2**20}))
+    assert "film.mkv is too big" in bot.api.sent[-1]["text"]
+    bot.handle(attached(document={"file_id": "gone", "file_name": "x.pdf"}))
+    assert "couldn't download" in bot.api.sent[-1]["text"]
+    bot.handle(attached(uid=STRANGER, photo=[{"file_id": "p"}]))
+    assert len(bot.client.chats) == asked
+
+
+def test_album_is_one_message_even_when_split_over_two_polls(bot):
+    def part(n, **extra):
+        return attached(update_id=n, photo=[{"file_id": f"p{n}"}], media_group_id="g", **extra)
+    batches = [[part(1, caption="compare"), part(2)], [part(3)], []]
+    bot.api.get_updates = lambda offset, timeout: batches.pop(0)
+    bot.poll_once()
+    assert bot.client.chats == [("compare", None)] and bot.offset == 4
+    assert bot.client.files[0] == [(f"photo{n}.jpg", f"bytes of p{n}".encode()) for n in (1, 2, 3)]
+
+
+def test_download_hides_the_token():
+    api = TelegramAPI("123:SECRET")
+
+    def handler(req):
+        if req.url.path.endswith("/getFile"):
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": "photos/" + json.loads(req.content)["file_id"]}})
+        assert req.url.path.startswith("/file/bot123:SECRET/photos/")
+        return httpx.Response(200, content=b"jpg") if req.url.path.endswith("good") else httpx.Response(404)
+    api._http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert api.download("good") == b"jpg"
+    with pytest.raises(TelegramError) as e:
+        api.download("bad")
+    assert "SECRET" not in str(e.value) and "404" in str(e.value)
 
 
 def test_split_text():

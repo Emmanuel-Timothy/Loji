@@ -357,7 +357,7 @@ class Parts:
         host, port = host_port(self.urls["ollama"])
         for m in (self.ask("ollama") or {}).get("models", []):
             name = m.get("name", "")
-            if name == self.cfg.model_name or "loji" in name:
+            if name in (self.cfg.model_name, self.cfg.vision_model) or "loji" in name:
                 try:
                     httpx.post(f"http://{host}:{port}/api/generate", json={"model": name, "keep_alive": 0},
                                timeout=10, trust_env=False)

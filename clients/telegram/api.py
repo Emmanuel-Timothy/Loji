@@ -21,6 +21,7 @@ class TelegramAPI:
             raise TelegramError("TELEGRAM_BOT_TOKEN is not set in .env")
         self._token = token
         self._base = f"{base_url.rstrip('/')}/bot{token}/"
+        self._file_base = f"{base_url.rstrip('/')}/file/bot{token}/"
         self._http = httpx.Client(timeout=timeout, proxy=proxy or None)
 
     def _scrub(self, text: str) -> str:
@@ -59,6 +60,16 @@ class TelegramAPI:
     def edit_text(self, chat_id: int, message_id: int, text: str) -> dict:
         return self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=text,
                          reply_markup={"inline_keyboard": []})
+
+    def download(self, file_id: str) -> bytes:
+        """A file someone sent the bot (Telegram allows bots up to 20 MB)."""
+        path = self.call("getFile", file_id=file_id)["file_path"]
+        try:
+            r = self._http.get(f"{self._file_base}{path}", timeout=120)
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            raise TelegramError(self._scrub(f"download: {type(e).__name__}: {e}")) from None
+        return r.content
 
     def answer_callback(self, callback_id: str, text: str | None = None) -> None:
         self.call("answerCallbackQuery", callback_query_id=callback_id, text=text)
