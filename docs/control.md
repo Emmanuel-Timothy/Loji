@@ -6,7 +6,7 @@ that opens the same window. Opening it twice brings the first window to the fron
 | Part | What the window runs | Running means |
 |---|---|---|
 | Model (Ollama) | `ollama serve` | Ollama answers on its port |
-| Web search and PC status (Hermes) | `hermes gateway` | Hermes answers on its port |
+| Web, PC and apps (Hermes) | `hermes gateway` | Hermes answers on its port |
 | Loji core | `python -m loji` | the core answers `/health` |
 | Chat window | `python -m clients.avatar` | the process exists |
 | Telegram bot | `python -m clients.telegram` | the process exists |
@@ -16,7 +16,8 @@ that opens the same window. Opening it twice brings the first window to the fron
 - Parts started in a terminal are recognised and never started twice. Their Stop button works too.
 - **Stop Loji** stops every part and frees the GPU memory. Ollama itself keeps running if this
   window didn't start it.
-- **Let Loji use the internet and check this PC**: when off, no message uses Hermes, whatever the
+- **Choose her apps** opens `apps.yaml`, the list of apps she may open ([apps.md](apps.md)).
+- **Let Loji use the internet, this PC and your apps**: when off, no message uses Hermes, whatever the
   client asks for (including `/tools on` in Telegram). It applies from the next message and is
   remembered in `data/switches.json`.
 - **Read replies out loud in the chat window**: the same switch as Voice on/off there ([voice.md](voice.md)).

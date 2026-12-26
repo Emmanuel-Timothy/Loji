@@ -1,8 +1,9 @@
-"""Voice helper:  python -m loji.voice install | samples"""
+"""Voice helper:  python -m loji.voice install | samples | check"""
 from __future__ import annotations
 
 import sys
 import threading
+import time
 
 from loji.config import load_config
 
@@ -12,8 +13,28 @@ from .models import Installer, VoiceError
 SAMPLE = ("Hi Timothy, it's me, Loji. So, is this the voice you want to hear every day?",
           "Hai Timothy, ini aku, Loji. Gimana, suka suaraku yang ini?")
 
+CHECK = ("Good morning! I made a list of three things we should do today, and the first one is coffee.",
+         "Selamat pagi! Aku sudah bikin daftar tiga hal yang harus kita kerjakan hari ini.",
+         "早上好！我们今天有三件事情要做，第一件是喝咖啡。")
+
+
+def check(eng: VoiceEngine) -> None:
+    """Say something in each language, listen to it again, and time both."""
+    for text in CHECK * 2:              # the first round includes loading the models
+        t0 = time.perf_counter()
+        eng.speak(text, part=0)
+        t1 = time.perf_counter()
+        audio, _ = eng.speak(text, fmt="ogg")
+        t2 = time.perf_counter()
+        heard = eng.listen(audio)
+        t3 = time.perf_counter()
+        print(f"said:  {text}\nheard: {heard['text']}  [{heard['language']}]\n"
+              f"first sentence {t1 - t0:.1f} s, all of it {t2 - t1:.1f} s, listening {t3 - t2:.1f} s\n")
+
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")    # Chinese, also when Windows would use another code page
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     cfg = load_config()
     if what == "install":
@@ -38,6 +59,13 @@ def main() -> None:
         except VoiceError as e:
             sys.exit(str(e))
         print(f"Listen to the files in {out}, then set voice.speaker in config.yaml.")
+        return
+    if what == "check":
+        try:
+            check(VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_chinese_speaker, cfg.voice_speed,
+                              cfg.voice_threads))
+        except VoiceError as e:
+            sys.exit(str(e))
         return
     sys.exit(__doc__)
 

@@ -52,6 +52,7 @@ writes the five female voices, in English and Indonesian, to `data/voice/samples
 ## If something is off
 - No sound: check the default output device in Windows sound settings. The chat shows the error.
 - "can't use the microphone": Windows Settings > Privacy & security > Microphone > let desktop apps use it.
+- `python -m loji.voice check` says a sentence in each language, listens to it, and shows the times.
 - She mishears you: move closer to the mic, or type.
 - "damaged" voice files: delete `data/voice` and press Get voice again.
 

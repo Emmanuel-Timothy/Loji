@@ -23,6 +23,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
+| `loji/apps.py`, `loji/winui.py` | open and use listed apps: MCP server for Hermes, and its Windows side |
+| `apps.example.yaml` | starting point for your own app list, `apps.yaml` ([docs/apps.md](docs/apps.md)) |
 | `loji/server.py` | FastAPI app |
 | `loji/voice/` | speaking and listening on the CPU, model download |
 | `clients/control/` | control window: start, stop and watch every part (`Loji.cmd`) |

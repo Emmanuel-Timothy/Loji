@@ -544,7 +544,7 @@ class AvatarApp:
 
     def _show_pending(self, action: dict) -> None:
         self.pending = action
-        self.pending_label.configure(text=f"Loji wants to run:\n{action['summary']}")
+        self.pending_label.configure(text=f"Loji wants to do this:\n{action['summary']}")
         self.pending_bar.pack(fill="x", padx=12, pady=(8, 0), before=self.entry.master)
 
     def _hide_pending(self) -> None:
