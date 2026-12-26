@@ -21,6 +21,8 @@ from tkinter import messagebox
 from clients.avatar.app import ICON, STYLE_FILE, load_settings, save_style, saved_style, set_icon
 from clients.avatar.renderers import STYLES, make_renderer
 
+from loji.apps import APPS_FILE, EXAMPLE_FILE, AppError
+
 from .parts import (FAILED, NO_WINDOW, OFF, ORDER, ROOT, RUNNING, SETUP, STARTING, STOPPING, TITLES, PartError,
                     Parts, Status, tail)
 
@@ -29,6 +31,12 @@ BG, PANEL, LINE, FG, DIM = "#1e1e1e", "#262626", "#383838", "#e6e6e6", "#a0a0a0"
 OK, WARN, ERR = "#5fd38d", "#ffd27a", "#ff7b72"
 BUTTON, BUTTON_HOVER = "#3a3a3a", "#4a4a4a"
 COLORS = {RUNNING: OK, STARTING: WARN, STOPPING: WARN, FAILED: ERR, OFF: "#6a6a6a", SETUP: "#6a6a6a"}
+
+
+def open_app_list(path: Path = APPS_FILE) -> None:
+    if not path.exists():
+        path.write_text(EXAMPLE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    subprocess.Popen(["notepad.exe", str(path)])
 
 
 def summary(st: dict[str, Status]) -> tuple[str, str]:
@@ -136,12 +144,15 @@ class ControlApp:
         net = tk.Frame(r, bg=BG)
         net.pack(fill="x", padx=px(20), pady=(px(12), 0))
         self.tools_var = tk.BooleanVar(value=self.parts.tools_on())
-        tk.Checkbutton(net, text="Let Loji use the internet and check this PC", variable=self.tools_var,
+        tk.Checkbutton(net, text="Let Loji use the internet, this PC and your apps", variable=self.tools_var,
                        command=self.set_tools, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
                        activeforeground=FG, font=self.font, anchor="w", bd=0, highlightthickness=1,
                        highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x")
         tk.Label(net, text="Applies from the next message, in the chat window and on Telegram.", bg=BG, fg=DIM,
                  font=small, anchor="w").pack(fill="x", padx=(px(22), 0))
+
+        self._button(net, "Choose her apps", self.edit_apps, width=16).pack(anchor="w", padx=(px(22), 0),
+                                                                            pady=(px(8), 0))
 
         foot = tk.Frame(r, bg=BG)
         foot.pack(fill="x", padx=px(20), pady=(px(12), px(16)))
@@ -294,6 +305,15 @@ class ControlApp:
         box.see("end")
         win.bind("<Escape>", lambda _e: win.destroy())
         box.focus_set()
+
+    def edit_apps(self) -> None:
+        """Open her app list (apps.yaml) in Notepad. Changes count from the next message."""
+        try:
+            open_app_list()
+        except (AppError, OSError) as e:
+            self.say(f"Could not open the app list: {e}", error=True)
+        else:
+            self.say("Save the list when you're done. It counts from the next message.")
 
     def add_shortcut(self) -> None:
         def done(error: str) -> None:

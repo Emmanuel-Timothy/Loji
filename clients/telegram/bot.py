@@ -247,7 +247,7 @@ class LojiBot:
         kb = {"inline_keyboard": [[{"text": "✅ Approve", "callback_data": f"ok:{k}"},
                                    {"text": "❌ Deny", "callback_data": f"no:{k}"}]]}
         body = split_text(summary, MAX_LEN - 200)[0]
-        self.api.send_message(chat_id, f"{EMOJI['concerned']} Before I do that, I need your OK. I want to run:\n\n"
+        self.api.send_message(chat_id, f"{EMOJI['concerned']} Before I do that, I need your OK:\n\n"
                                        f"{body}", reply_markup=kb)
 
     def show_pending(self, chat_id: int, nothing_msg: bool = False) -> None:

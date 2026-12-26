@@ -16,3 +16,6 @@ finetune-work/
 *.gguf
 *.safetensors
 checkpoints/
+
+# Your own app list (made from apps.example.yaml)
+apps.yaml

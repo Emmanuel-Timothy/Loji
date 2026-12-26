@@ -7,7 +7,8 @@ web and read system info, then Loji strips the emotion tag and stores history.
 ```
 avatar / Telegram / LAN ──► Loji core :8765 ──► Hermes API server :8642 ──► Ollama :11434 (qwen3-loji-agent = qwen3:8b)
                                 │                    ├─ web_search
-                                │                    └─ MCP loji_sysinfo (read-only, loji/sysinfo.py)
+                                │                    ├─ MCP loji_sysinfo (read-only, loji/sysinfo.py)
+                                │                    └─ MCP loji_apps (open and use listed apps, loji/apps.py)
                                 └─ SQLite history, facts, pending approvals
 ```
 
@@ -78,17 +79,17 @@ Add-Content .\.env "`nHERMES_API_KEY=$key"
 ```
 It listens on 127.0.0.1:8642 only. Do not change `API_SERVER_HOST`.
 
-### 5. System info and the tool list
+### 5. System info, apps and the tool list
 ```powershell
 $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
-$script = (Resolve-Path .\loji\sysinfo.py).Path
-hermes mcp add loji_sysinfo --command $py --args $script
-hermes config set platform_toolsets.api_server '[\"web\",\"loji_sysinfo\"]'
+hermes mcp add loji_sysinfo --command $py --args (Resolve-Path .\loji\sysinfo.py).Path
+hermes mcp add loji_apps --command $py --args (Resolve-Path .\loji\apps.py).Path
+hermes config set platform_toolsets.api_server '[\"web\",\"loji_sysinfo\",\"loji_apps\"]'
 hermes tools disable mobile_device --platform api_server
 hermes tools list --platform api_server
 ```
-Only `web` and `loji_sysinfo` may be enabled. Terminal, files, code, browser and the
-rest stay off, so Loji can't delete or run anything. These limits cover Loji only;
+Only `web`, `loji_sysinfo` and `loji_apps` may be enabled. Terminal, files, code, browser,
+computer_use and the rest stay off. What `loji_apps` may do: [apps.md](apps.md). These limits cover Loji only;
 the `hermes` command itself keeps its own full tool set.
 
 ## Web search backend
