@@ -142,6 +142,11 @@ class ControlApp:
                        highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x")
         tk.Label(net, text="Applies from the next message, in the chat window and on Telegram.", bg=BG, fg=DIM,
                  font=small, anchor="w").pack(fill="x", padx=(px(22), 0))
+        self.voice_var = tk.BooleanVar(value=self.parts.voice_on())
+        tk.Checkbutton(net, text="Read replies out loud in the chat window", variable=self.voice_var,
+                       command=self.set_voice, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
+                       activeforeground=FG, font=self.font, anchor="w", bd=0, highlightthickness=1,
+                       highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x", pady=(px(6), 0))
 
         foot = tk.Frame(r, bg=BG)
         foot.pack(fill="x", padx=px(20), pady=(px(12), px(16)))
@@ -279,6 +284,17 @@ class ControlApp:
             self.say("")
         self.look_now.set()
 
+    def set_voice(self) -> None:
+        on = self.voice_var.get()
+        try:
+            self.parts.set_voice(on)
+        except OSError as e:
+            self.voice_var.set(self.parts.voice_on())
+            self.say(f"Could not save the switch: {e}", error=True)
+            return
+        self.say("Her voice isn't installed yet. Press Get voice in the chat window."
+                 if on and not self.parts.voice_installed() else "")
+
     def show_log(self, key: str) -> None:
         win = tk.Toplevel(self.root, bg=BG)
         win.title(f"{TITLES[key]} log")
@@ -350,6 +366,7 @@ class ControlApp:
                 if now >= self.next_style_check:
                     self.next_style_check = now + 1.0
                     self.follow_style()
+                    self.voice_var.set(self.parts.voice_on())
                 self.face.tick(dt)
         finally:
             if not self.closed.is_set():

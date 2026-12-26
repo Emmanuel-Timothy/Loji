@@ -11,6 +11,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
+- Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
 
 ## Layout
@@ -23,6 +24,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/server.py` | FastAPI app |
+| `loji/voice/` | speaking and listening on the CPU, model download |
 | `clients/control/` | control window: start, stop and watch every part (`Loji.cmd`) |
 | `loji/switches.py` | internet on/off switch, applied without a restart |
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
@@ -43,6 +45,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | POST | `/chat/confirm` | `{"run_id": "...", "approve": true}` | the reply after the action ran (or was denied) |
 | GET | `/history` | `?session_id=default&limit=50` | stored messages |
 | DELETE | `/history` | `?session_id=default` | clears one session |
+| | `/voice...` | speaking and listening, see [docs/voice.md](docs/voice.md) | |
 | GET/POST | `/facts` | `{"fact": "..."}` | long-term facts (injected into the system prompt) |
 | DELETE | `/facts/{id}` | | |
 

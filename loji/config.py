@@ -30,6 +30,19 @@ class Config:
     hermes_api_key: str = ""
     agent_timeout_seconds: float = 300
     agent_poll_seconds: float = 1.0
+    voice_speaker: int = 0
+    voice_chinese_speaker: int = 3
+    voice_speed: float = 1.05
+    voice_threads: int = 4
+
+    @property
+    def voice_dir(self) -> Path:
+        """Speech models (downloaded once, git-ignored)."""
+        return self.db_path.parent / "voice"
+
+    @property
+    def voice_switch(self) -> Path:
+        return self.db_path.parent / "voice.json"
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -38,7 +51,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     if not cfg_path.is_absolute():
         cfg_path = ROOT / cfg_path
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    m, s, mem, p, a = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent"))
+    m, s, mem, p, a, v = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent", "voice"))
     db_path = Path(mem.get("db_path", "data/loji.db"))
     if not db_path.is_absolute():
         db_path = ROOT / db_path
@@ -60,4 +73,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         hermes_api_key=os.getenv("HERMES_API_KEY", ""),
         agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
         agent_poll_seconds=float(a.get("poll_seconds", 1.0)),
+        voice_speaker=int(v.get("speaker", 0)),
+        voice_chinese_speaker=int(v.get("chinese_speaker", 3)),
+        voice_speed=float(v.get("speed", 1.05)),
+        voice_threads=int(v.get("threads", 4)),
     )

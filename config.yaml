@@ -23,6 +23,7 @@ telegram:
   session_id: telegram        # its own conversation, separate from the avatar's
   use_tools: null             # null = follow agent.enabled; /tools on|off|auto changes it until restart
   show_emotion: true          # emoji in front of each reply
+  voice_replies: auto         # auto = answer a voice message with one | on | off; /voice changes it until restart
   poll_timeout: 30            # seconds per getUpdates long poll
   skip_older_than_minutes: 10 # ignore messages sent while the bot was off
 
@@ -33,6 +34,13 @@ server:
 memory:
   db_path: data/loji.db
   history_messages: 20        # past messages sent to the model per request
+
+voice:
+  # Speaking and listening, offline on the CPU. See docs/voice.md.
+  speaker: 0                  # English/Indonesian voice: 0-4 female, 5-9 male (python -m loji.voice samples)
+  chinese_speaker: 3          # Chinese voice: 3-57 female, 58-102 male
+  speed: 1.05                 # higher = faster
+  threads: 4                  # CPU threads
 
 persona:
   name: Loji

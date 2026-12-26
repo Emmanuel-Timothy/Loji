@@ -19,6 +19,7 @@ that opens the same window. Opening it twice brings the first window to the fron
 - **Let Loji use the internet and check this PC**: when off, no message uses Hermes, whatever the
   client asks for (including `/tools on` in Telegram). It applies from the next message and is
   remembered in `data/switches.json`.
+- **Read replies out loud in the chat window**: the same switch as Voice on/off there ([voice.md](voice.md)).
 - Closing the window asks whether to stop Loji or leave it running.
 - **Log** shows a part's output since the window last started it (`data/logs/`). A part started in a
   terminal logs to that terminal.

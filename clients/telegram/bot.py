@@ -4,6 +4,7 @@
 - Locked to one Telegram user ID (TELEGRAM_ALLOWED_USER_ID); everyone else is ignored silently.
 - Talks to the core's POST /chat with its own session id ("telegram" by default).
 - M3 confirm step: a pending action gets inline Approve / Deny buttons -> POST /chat/confirm.
+- Voice messages: understood, and answered with text plus a voice message (the core does the speech).
 - Emotion shown as one emoji in front of the reply.
 """
 from __future__ import annotations
@@ -40,11 +41,13 @@ COMMANDS = [
     ("help", "What I can do here"),
     ("status", "Is the core / model up?"),
     ("tools", "on | off | auto: web search and system tools"),
+    ("voice", "on | off | auto: answer with voice messages"),
     ("pending", "Show an action waiting for approval"),
 ]
-HELP = ("Just write to me, in English, Bahasa Indonesia or 中文.\n\n"
+HELP = ("Just write or send a voice message, in English, Bahasa Indonesia or 中文.\n\n"
         "/status  core and model status\n"
         "/tools on|off|auto  tools for this chat (auto = config.yaml)\n"
+        "/voice on|off|auto  voice answers (auto = when you send a voice message)\n"
         "/pending  re-show an action waiting for your OK")
 
 
@@ -54,6 +57,7 @@ class Settings:
     session_id: str = "telegram"
     use_tools: bool | None = None
     show_emotion: bool = True
+    voice_replies: str = "auto"     # auto = when you send a voice message | on | off
     poll_timeout: int = 30
     skip_older_than_minutes: float = 10
     bot_token: str = ""
@@ -102,14 +106,14 @@ def split_text(text: str, size: int = MAX_LEN) -> list[str]:
 class _Typing:
     """Keeps 'typing…' visible while the core thinks (Telegram clears it after ~5 s)."""
 
-    def __init__(self, api: TelegramAPI, chat_id: int):
-        self.api, self.chat_id, self.stop = api, chat_id, threading.Event()
+    def __init__(self, api: TelegramAPI, chat_id: int, action: str = "typing"):
+        self.api, self.chat_id, self.action, self.stop = api, chat_id, action, threading.Event()
 
     def __enter__(self):
         def run():
             while not self.stop.is_set():
                 try:
-                    self.api.send_typing(self.chat_id)
+                    self.api.send_typing(self.chat_id, self.action)
                 except TelegramError:
                     pass
                 self.stop.wait(4.5)
@@ -128,6 +132,9 @@ class LojiBot:
         self.s, self.api = settings, api
         self.client = client or LojiClient(settings.core_url, settings.session_id, settings.core_token)
         self.use_tools = settings.use_tools
+        choice = settings.voice_replies     # YAML reads a bare on/off as true/false
+        self.voice = {True: "on", False: "off"}.get(choice, choice)
+        self.spoken = False                 # was the message being answered a voice message?
         self.offset: int | None = None
 
     # ---- polling -------------------------------------------------------------
@@ -182,8 +189,13 @@ class LojiBot:
             log.info("skipped message sent while the bot was offline")
             return
         chat_id, text = msg["chat"]["id"], (msg.get("text") or "").strip()
+        self.spoken = False
+        sound = msg.get("voice") or msg.get("audio")
+        if sound:
+            self.on_voice(chat_id, sound, msg["message_id"])
+            return
         if not text:
-            self.api.send_message(chat_id, "I can only read text messages for now.")
+            self.api.send_message(chat_id, "I can only read text and voice messages for now.")
             return
         if text.startswith("/"):
             self.on_command(chat_id, text)
@@ -211,12 +223,53 @@ class LojiBot:
                 return
             self.use_tools = choice[arg]
             self.api.send_message(chat_id, f"Tools: {arg}" + (" (follows config.yaml)" if arg == "auto" else ""))
+        elif cmd == "voice":
+            if arg not in ("on", "off", "auto"):
+                self.api.send_message(chat_id, "Use /voice on, /voice off or /voice auto")
+                return
+            self.voice = arg
+            self.api.send_message(chat_id, f"Voice answers: {arg}"
+                                  + (" (when you send a voice message)" if arg == "auto" else ""))
         elif cmd == "pending":
             self.show_pending(chat_id, nothing_msg=True)
         else:
             self.api.send_message(chat_id, "Unknown command. /help")
 
     # ---- chat ----------------------------------------------------------------
+    def on_voice(self, chat_id: int, sound: dict, reply_to: int) -> None:
+        if sound.get("file_size", 0) > 20_000_000:
+            self.api.send_message(chat_id, "That recording is too big for me (20 MB at most).", reply_to=reply_to)
+            return
+        try:
+            with _Typing(self.api, chat_id):
+                text = self.client.voice_listen(self.api.download(sound["file_id"]))
+        except CoreError as e:
+            hint = " Press Get voice in the chat window on your PC." if "installed yet" in str(e) else ""
+            self.api.send_message(chat_id, f"⚠️ {e}{'.' if hint else ''}{hint}", reply_to=reply_to)
+            return
+        except TelegramError as e:
+            log.warning("%s", e)
+            self.api.send_message(chat_id, "⚠️ I couldn't download your voice message, please send it again.",
+                                  reply_to=reply_to)
+            return
+        if not text:
+            self.api.send_message(chat_id, "I couldn't make out any words.", reply_to=reply_to)
+            return
+        for part in split_text(f"🎤 {text}"):       # so you can see what she understood
+            self.api.send_message(chat_id, part, reply_to=reply_to)
+        self.spoken = True
+        self.on_text(chat_id, text, reply_to)
+
+    def send_spoken(self, chat_id: int, text: str) -> None:
+        """The text was already sent, so a failure here is only logged."""
+        try:
+            with _Typing(self.api, chat_id, "record_voice"):
+                ogg = self.client.voice_speak(text, fmt="ogg")
+                if ogg:
+                    self.api.send_voice(chat_id, ogg)
+        except (CoreError, TelegramError) as e:
+            log.warning("no voice message: %s", e)
+
     def on_text(self, chat_id: int, text: str, reply_to: int) -> None:
         try:
             with _Typing(self.api, chat_id):
@@ -235,11 +288,13 @@ class LojiBot:
         if pa:
             self.send_pending(chat_id, pa["run_id"], pa["summary"])
             return
-        text = r.get("reply") or "..."
+        text = reply = r.get("reply") or "..."
         if self.s.show_emotion:
             text = f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} {text}"
         for part in split_text(text):
             self.api.send_message(chat_id, part)
+        if self.voice == "on" or self.voice == "auto" and self.spoken:
+            self.send_spoken(chat_id, reply)
 
     # ---- confirm step (M3) ---------------------------------------------------
     def send_pending(self, chat_id: int, run_id: str, summary: str) -> None:
