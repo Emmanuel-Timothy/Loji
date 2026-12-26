@@ -1,0 +1,43 @@
+# Apps Loji may open and use. Nothing outside this list can be opened.
+# Your copy is apps.yaml (made from this file the first time, never committed).
+# Changes apply right away, no restart.
+#
+#   name      what you call it. If that's exactly its name in the Start menu, this line is enough.
+#   aliases   other names you use for it
+#   use       true: she can also read, click and type in it. false: open only.
+#             Default is true, but false for web browsers. Always false for File Explorer
+#             and code editors, because they contain a command line.
+#   ask_before_enter   true (default): she asks before pressing Enter, since Enter sends
+#             messages in chat apps. Set false where Enter is harmless.
+#   open      only if the Start menu name doesn't work: an .exe, a path, or a link like steam://rungameid/730
+#   process   only if she opens it but then can't find its window: its .exe name in Task Manager
+#   args      extra start options. Spotify and Discord show her more with --force-renderer-accessibility
+#
+# Terminals, PowerShell, scripts and the registry editor are refused even if listed.
+
+apps:
+  - name: Notepad
+    aliases: [notes]
+    open: notepad.exe
+    process: notepad.exe
+    ask_before_enter: false
+
+  - name: Calculator
+    aliases: [calc, kalkulator, 计算器]
+    open: calc.exe
+    process: [CalculatorApp.exe, Calculator.exe, win32calc.exe]
+    ask_before_enter: false
+
+  - name: Paint
+    open: mspaint.exe
+    process: mspaint.exe
+    ask_before_enter: false
+
+  # Remove the # in front of the ones you want:
+  # - name: Spotify
+  #   args: --force-renderer-accessibility
+  #   ask_before_enter: false
+  # - name: Discord
+  # - name: Steam
+  # - name: Google Chrome
+  # - name: Visual Studio Code

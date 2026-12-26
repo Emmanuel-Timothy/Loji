@@ -24,6 +24,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/attachments.py` | reads files and pictures sent with a message |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
+| `loji/apps.py`, `loji/winui.py` | open and use listed apps: MCP server for Hermes, and its Windows side |
+| `apps.example.yaml` | starting point for your own app list, `apps.yaml` ([docs/apps.md](docs/apps.md)) |
 | `loji/server.py` | FastAPI app |
 | `clients/control/` | control window: start, stop and watch every part (`Loji.cmd`) |
 | `loji/switches.py` | internet on/off switch, applied without a restart |

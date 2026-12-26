@@ -9,3 +9,4 @@ mcp>=1.2
 pillow>=10.1
 pypdfium2>=4.30
 openpyxl>=3.1
+comtypes>=1.4; sys_platform == "win32"

@@ -5,6 +5,7 @@ Two backends:
 - agent: Hermes Agent API server (web search, system info, ...) with a
   confirm step: if Hermes wants to run a dangerous action, /chat returns
   `pending_action` and nothing runs until POST /chat/confirm.
+  The app tools (loji/apps.py) use the same step for sending, deleting, closing...
 """
 from __future__ import annotations
 
@@ -16,12 +17,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 
+from .apps import AppError, Apps, make_apps
 from .attachments import MAX_BYTES, AttachmentError, read_all, render
 from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER, build_system_prompt, parse_reply
+from .persona import (APP_DONE, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER, build_system_prompt,
+                      parse_reply)
 from .switches import read_tools_switch
 
 log = logging.getLogger("uvicorn.error")
@@ -69,7 +72,7 @@ class FactIn(BaseModel):
 
 
 def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
-               hermes: HermesClient | None = None) -> FastAPI:
+               hermes: HermesClient | None = None, apps: Apps | None = None) -> FastAPI:
     cfg = cfg or load_config()
 
     @asynccontextmanager
@@ -81,6 +84,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             app.state.hermes = HermesClient(cfg.hermes_url, cfg.hermes_api_key,
                                             timeout_seconds=cfg.agent_timeout_seconds,
                                             poll_seconds=cfg.agent_poll_seconds)
+        app.state.apps = apps     # made on first use: it needs Windows
         yield
         app.state.store.close()
         app.state.llm.close()
@@ -133,10 +137,55 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             return ChatOut(reply=text, emotion="concerned", session_id=session_id, used_tools=True,
                            pending_action=PendingAction(run_id=result.run_id,
                                                         summary=result.approval["summary"]))
+        asked = store.waiting_app_request()
+        if asked:
+            request_id, req = asked
+            store.save_pending(session_id, request_id, {"request_id": request_id, "summary": req["summary"]})
+            return ChatOut(reply=f"Before I do that, I need your OK:\n{req['summary']}\nApprove or deny?",
+                           emotion="concerned", session_id=session_id, used_tools=True,
+                           pending_action=PendingAction(run_id=request_id, summary=req["summary"]))
         text, emotion = parse_reply(result.output)
-        msg_id = store.add_message(session_id, "assistant", text or "...", emotion)
+        return say(session_id, text, emotion, used_tools)
+
+    def say(session_id: str, text: str, emotion: str, used_tools: bool = True) -> ChatOut:
+        msg_id = app.state.store.add_message(session_id, "assistant", text or "...", emotion)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=session_id,
                        message_id=msg_id, used_tools=used_tools)
+
+    def do_in_app(req: dict) -> str:
+        if app.state.apps is None:
+            app.state.apps = make_apps(app.state.store)
+        return app.state.apps.perform(req)
+
+    async def confirm_app(p: dict, approve: bool) -> ChatOut:
+        """Yes or no to something in an app. Hermes's run is already over, so on a yes
+        the core does it, then lets Hermes finish what is left of the request."""
+        store: Store = app.state.store
+        store.delete_pending(p["run_id"])
+        req = store.take_app_request(p["run_id"])
+        if not approve:
+            return say(p["session_id"], "Okay, I left it alone.", "neutral")
+        if req is None:
+            raise HTTPException(404, "That request is gone. Ask Loji again.")
+        if not tools_on():
+            return say(p["session_id"], "My tools are switched off, so I didn't do it.", "neutral")
+        try:
+            done = await run_in_threadpool(do_in_app, req)
+        except AppError as e:
+            return say(p["session_id"], f"That didn't work: {e}", "concerned")
+        asked = next((m["content"] for m in reversed(store.recent_messages(p["session_id"], cfg.history_messages))
+                      if m["role"] == "user"), "")
+        history = history_for_model(p["session_id"], asked, cfg.attachment_tokens)
+        try:
+            if app.state.hermes is None:
+                return say(p["session_id"], done, "happy")
+            result = await run_in_threadpool(app.state.hermes.start, APP_DONE.format(user=cfg.user_name, done=done),
+                                             system_prompt(tools=True), history)
+        except HermesError as e:
+            log.warning("Done in the app, but Hermes could not continue: %s", e)
+            store.drop_unasked_app_requests()
+            return say(p["session_id"], done, "happy")
+        return finish(p["session_id"], result, used_tools=True)
 
     @app.get("/health")
     def health():
@@ -177,6 +226,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         if use_tools:
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
+            store.drop_unasked_app_requests()
             try:
                 result = await run_in_threadpool(app.state.hermes.start,
                                                  message + TOOLS_REMINDER.format(user=cfg.user_name),
@@ -185,6 +235,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             except HermesUnavailable as e:
                 log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:
+                store.drop_unasked_app_requests()
                 raise HTTPException(502, str(e))
             else:
                 store_user_message()
@@ -212,6 +263,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         p = store.get_pending(body.run_id)
         if not p:
             raise HTTPException(404, "No pending action with that run_id")
+        if p["run_id"].startswith("app-"):
+            return await confirm_app(p, body.approve)
         if app.state.hermes is None:
             raise HTTPException(503, "Hermes is not configured")
         approval = {"request_id": p["request_id"], "execution_generation": p["generation"]}
