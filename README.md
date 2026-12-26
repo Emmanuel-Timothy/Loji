@@ -10,6 +10,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Cysec refusal test + Heretic abliteration path: [docs/heretic.md](docs/heretic.md)
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
+- Files and pictures from the chat window and Telegram: done, see [docs/files.md](docs/files.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
 
@@ -20,6 +21,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/persona.py` | system prompt, emotion list, tag parsing |
 | `loji/db.py` | SQLite: `messages` (history) and `facts` (long-term memory) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
+| `loji/attachments.py` | reads files and pictures sent with a message |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/apps.py`, `loji/winui.py` | open and use listed apps: MCP server for Hermes, and its Windows side |
@@ -40,7 +42,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | `/health` | | model, Ollama reachable, emotions |
-| POST | `/chat` | `{"message": "...", "session_id": "default", "use_tools": null}` | `{"reply", "emotion", "session_id", "message_id", "used_tools", "pending_action"}` |
+| POST | `/chat` | `{"message": "...", "session_id": "default", "use_tools": null, "attachments": [{"name": "a.pdf", "data": "<base64>"}]}` (attachments optional) | `{"reply", "emotion", "session_id", "message_id", "used_tools", "pending_action"}` |
 | GET | `/pending` | `?session_id=default` | actions waiting for approval |
 | POST | `/chat/confirm` | `{"run_id": "...", "approve": true}` | the reply after the action ran (or was denied) |
 | GET | `/history` | `?session_id=default&limit=50` | stored messages |

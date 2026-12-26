@@ -35,6 +35,7 @@ EMOJI = {
     "proud": "😌", "laughing": "😂", "crying": "😭", "angry": "😠", "amazed": "🤯",
     "determined": "💪", "skeptical": "🤨", "relieved": "😮‍💨", "nervous": "😬",
 }
+MAX_FILE = 20 * 1024 * 1024  # Telegram's download limit for bots
 MAX_LEN = 4000  # Telegram limit is 4096 chars per message
 COMMANDS = [
     ("help", "What I can do here"),
@@ -42,7 +43,9 @@ COMMANDS = [
     ("tools", "on | off | auto: web search and system tools"),
     ("pending", "Show an action waiting for approval"),
 ]
-HELP = ("Just write to me, in English, Bahasa Indonesia or 中文.\n\n"
+HELP = ("Just write to me, in English, Bahasa Indonesia or 中文.\n"
+        "You can also send me pictures and files (PDF, Word, Excel, PowerPoint, text). "
+        "Put your question in the caption, or ask afterwards.\n\n"
         "/status  core and model status\n"
         "/tools on|off|auto  tools for this chat (auto = config.yaml)\n"
         "/pending  re-show an action waiting for your OK")
@@ -84,6 +87,25 @@ def load_settings(path: str | Path | None = None) -> Settings:
 def action_key(run_id: str) -> str:
     """Short stable id for callback_data (Telegram allows 64 bytes; run ids can be longer)."""
     return hashlib.sha256(run_id.encode()).hexdigest()[:16]
+
+
+def album_id(upd: dict) -> str | None:
+    return (upd.get("message") or {}).get("media_group_id")
+
+
+def join_albums(updates: list[dict]) -> list[dict]:
+    """One update per album: the first message, with all of them under "album"."""
+    out, albums = [], {}
+    for upd in updates:
+        group = album_id(upd)
+        if group in albums:
+            albums[group].append(upd["message"])
+            continue
+        if group:
+            albums[group] = [upd["message"]]
+            upd = {**upd, "message": {**upd["message"], "album": albums[group]}}
+        out.append(upd)
+    return out
 
 
 def split_text(text: str, size: int = MAX_LEN) -> list[str]:
@@ -151,8 +173,24 @@ class LojiBot:
                 backoff = min(backoff * 2, 60)
 
     def poll_once(self) -> None:
-        for upd in self.api.get_updates(self.offset, self.s.poll_timeout):
-            self.offset = upd["update_id"] + 1
+        updates = self.api.get_updates(self.offset, self.s.poll_timeout)
+        # An album arrives as one message per picture. If the batch ends inside one, fetch the rest.
+        for _ in range(5):
+            group = album_id(updates[-1]) if updates else None
+            if not group:
+                break
+            self.offset = updates[-1]["update_id"] + 1
+            try:
+                more = self.api.get_updates(self.offset, 1)
+            except TelegramError as e:
+                log.warning("%s", e)   # answer what already arrived
+                break
+            updates += more
+            if not more:
+                break
+        if updates:
+            self.offset = updates[-1]["update_id"] + 1
+        for upd in join_albums(updates):
             try:
                 self.handle(upd)
             except TelegramError as e:
@@ -182,8 +220,11 @@ class LojiBot:
             log.info("skipped message sent while the bot was offline")
             return
         chat_id, text = msg["chat"]["id"], (msg.get("text") or "").strip()
+        if msg.get("photo") or msg.get("document"):
+            self.on_files(chat_id, msg)
+            return
         if not text:
-            self.api.send_message(chat_id, "I can only read text messages for now.")
+            self.api.send_message(chat_id, "I can read text, pictures and files, but not this kind of message yet.")
             return
         if text.startswith("/"):
             self.on_command(chat_id, text)
@@ -217,10 +258,33 @@ class LojiBot:
             self.api.send_message(chat_id, "Unknown command. /help")
 
     # ---- chat ----------------------------------------------------------------
-    def on_text(self, chat_id: int, text: str, reply_to: int) -> None:
+    def on_files(self, chat_id: int, msg: dict) -> None:
+        """Pictures and documents; an album comes as msg["album"] (see join_albums)."""
+        wanted, caption = [], ""
+        for m in msg.get("album") or [msg]:
+            caption = caption or (m.get("caption") or "").strip()
+            f = m.get("document") or m["photo"][-1]   # the last photo size is the largest
+            name = f.get("file_name") or (f"photo{len(wanted) + 1}.jpg" if m.get("photo") else "file")
+            if f.get("file_size", 0) > MAX_FILE:
+                self.api.send_message(chat_id, f"{name} is too big. Telegram only lets me download files up to 20 MB.",
+                                      reply_to=m["message_id"])
+                return
+            wanted.append((name, f["file_id"]))
         try:
             with _Typing(self.api, chat_id):
-                r = self.client.chat(text, use_tools=self.use_tools)
+                files = [(name, self.api.download(fid)) for name, fid in wanted]
+        except TelegramError as e:
+            log.warning("%s", e)
+            self.api.send_message(chat_id, "⚠️ I couldn't download that from Telegram. Try sending it again.",
+                                  reply_to=msg["message_id"])
+            return
+        self.on_text(chat_id, caption, msg["message_id"], files)
+
+    def on_text(self, chat_id: int, text: str, reply_to: int, files: list[tuple[str, bytes]] | None = None) -> None:
+        try:
+            with _Typing(self.api, chat_id):
+                r = (self.client.chat(text, use_tools=self.use_tools, attachments=files) if files
+                     else self.client.chat(text, use_tools=self.use_tools))
         except CoreError as e:
             if "409" in str(e):
                 self.api.send_message(chat_id, "I'm still waiting for your OK on this first:")

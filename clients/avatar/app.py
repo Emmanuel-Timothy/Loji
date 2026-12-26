@@ -4,6 +4,7 @@ State flow:  idle -> listening (you type) -> thinking (request sent)
              -> speaking (reply types out, mouth moves, emotion shows)
              -> idle (emotion held a few seconds, then back to neutral).
 Long inactivity makes her sleepy; any key or click wakes her.
+The + button or Ctrl+V adds files and pictures to the next message.
 F1 shows the emotion test panel, F2 (or the button on the picture) switches between the
 full-colour and red-line styles, Ctrl+T toggles always-on-top.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import io
 import json
 import os
 import queue
@@ -19,6 +21,7 @@ import time
 import tkinter as tk
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from tkinter import filedialog
 from tkinter import font as tkfont
 
 import yaml
@@ -32,6 +35,7 @@ ICON = ROOT / "assets" / "loji.ico"
 STYLE_FILE = ROOT / "data" / "avatar.json"  # remembers the style you switched to (git-ignored)
 BG, PANEL, FG, DIM = "#1e1e1e", "#262626", "#e6e6e6", "#8a8a8a"
 YOU, ERR, OK = "#7cc4ff", "#ff7b72", "#5fd38d"
+MAX_FILES, MAX_FILE = 10, 20 * 1024 * 1024  # the core's limits (loji/attachments.py)
 VOWELS = set("aeiouyAEIOUY") | set("āēīōū")
 
 
@@ -91,6 +95,26 @@ def set_icon(window: tk.Tk | tk.Toplevel, app_id: str) -> None:
         pass  # only looks
 
 
+def with_names(text: str, names: list[str]) -> str:
+    return "\n".join(filter(None, [f"[{', '.join(names)}]" if names else "", text]))
+
+
+def clipboard_files() -> list[tuple[str, bytes | Path]]:
+    """A copied picture or files copied in Explorer; empty when the clipboard holds text."""
+    try:
+        from PIL import ImageGrab
+        clip = ImageGrab.grabclipboard()
+    except (ImportError, NotImplementedError, OSError):   # no Pillow, or Linux without a clipboard tool
+        return []
+    if isinstance(clip, list):
+        return [(Path(p).name, Path(p)) for p in clip if Path(p).is_file()]
+    if clip is None:
+        return []
+    out = io.BytesIO()
+    clip.save(out, "PNG")
+    return [(f"pasted {time.strftime('%H.%M.%S')}.png", out.getvalue())]
+
+
 class AvatarApp:
     def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None,
                  style_file: Path = STYLE_FILE):
@@ -103,6 +127,7 @@ class AvatarApp:
         self.results: queue.Queue = queue.Queue()
         self.busy = False
         self.pending: dict | None = None
+        self.files: list[tuple[str, bytes | Path]] = []   # attached to the next message
         self.speech: list[str] = []
         self.speech_budget = 0.0
         self.talk = 0.0
@@ -174,6 +199,8 @@ class AvatarApp:
 
         row = tk.Frame(r, bg=BG)
         row.pack(fill="x", padx=12, pady=10)
+        self.attach_btn = tk.Button(row, text="+", width=3, command=self.choose_files)
+        self.attach_btn.pack(side="left", padx=(0, 8))
         self.entry = tk.Entry(row, bg=PANEL, fg=FG, insertbackground=FG, relief="flat",
                               font=(base, 11))
         self.entry.pack(side="left", fill="x", expand=True, ipady=6)
@@ -182,7 +209,10 @@ class AvatarApp:
         self.entry.bind("<Return>", lambda _e: self.send())
         self.entry.bind("<KeyRelease>", self._on_typing)
         self.entry.bind("<Escape>", lambda _e: self.entry.delete(0, "end"))
+        self.entry.bind("<<Paste>>", self._on_paste)
         self.entry.focus_set()
+
+        self.files_bar = tk.Frame(r, bg=BG)   # shown above the entry while files are attached
 
         self.debug = tk.Frame(r, bg=BG)
         names = list(EXPRESSIONS) + [s for s in STATES]
@@ -197,6 +227,52 @@ class AvatarApp:
         r.bind("<Control-t>", lambda _e: self._toggle_topmost())
         r.bind_all("<Key>", lambda _e: self._activity(), add="+")
         r.bind_all("<Button>", lambda _e: self._activity(), add="+")
+
+    # -- files and pictures ----------------------------------------------------
+    def choose_files(self) -> None:
+        paths = filedialog.askopenfilenames(parent=self.root, title="Show Loji files or pictures")
+        self.add_files([(Path(p).name, Path(p)) for p in paths])
+        self.entry.focus_set()
+
+    def _on_paste(self, _event) -> str | None:
+        files = clipboard_files()
+        if not files:
+            return None   # text: let the entry paste it
+        self.add_files(files)
+        return "break"
+
+    def add_files(self, files: list[tuple[str, bytes | Path]]) -> None:
+        for name, data in files:
+            try:
+                size = len(data) if isinstance(data, bytes) else data.stat().st_size
+            except OSError as e:
+                self._sys(f"can't open {name} ({e.strerror})")
+                continue
+            if size > MAX_FILE:
+                self._sys(f"{name} is too big. The limit is 20 MB per file.")
+            elif len(self.files) >= MAX_FILES:
+                self._sys(f"{name} was left out. The limit is {MAX_FILES} files per message.")
+            else:
+                self.files.append((name, data))
+        self._show_files()
+
+    def _show_files(self) -> None:
+        for w in self.files_bar.winfo_children():
+            w.destroy()
+        if not self.files:
+            self.files_bar.pack_forget()
+            return
+        for i, (name, _) in enumerate(self.files):
+            short = name if len(name) <= 24 else f"{name[:14]}…{name[-9:]}"
+            tk.Button(self.files_bar, text=f"{short}  ×", command=lambda n=i: self._remove_file(n), bg=PANEL, fg=FG,
+                      activebackground="#3a3a3a", activeforeground=FG, relief="flat", bd=0, padx=8, pady=3,
+                      font=(self.font[0], 9), cursor="hand2", takefocus=0).grid(
+                row=i // 2, column=i % 2, padx=(0, 6), pady=(6, 0), sticky="w")
+        self.files_bar.pack(fill="x", padx=12, before=self.entry.master)
+
+    def _remove_file(self, index: int) -> None:
+        del self.files[index]
+        self._show_files()
 
     # -- style ---------------------------------------------------------------
     def _show_renderer(self, name: str) -> None:
@@ -337,7 +413,8 @@ class AvatarApp:
             self._sys("Core is up but Ollama isn't answering. Start Ollama, then try again.")
         for m in data["history"]:
             if m["role"] == "user":
-                self.write(m["content"], ("you", "old"), "You")
+                self.write(with_names(m["content"], [f["name"] for f in m.get("attachments", [])]),
+                           ("you", "old"), "You")
             else:
                 self.write(m["content"], ("loji", "old"), "Loji")
         if data["history"]:
@@ -351,24 +428,40 @@ class AvatarApp:
         self.busy = False
         self.send_btn.configure(state="normal")
         self.write(str(err), "err")
-        self.status.configure(text=f"●  offline  ·  {self.cfg.core_url}", fg=ERR)
+        if "can't reach" in str(err):   # not when she just can't read a file
+            self.status.configure(text=f"●  offline  ·  {self.cfg.core_url}", fg=ERR)
         self.set_state("error")
         self.emotion_until = time.monotonic() + 4  # error face, then back to idle
 
+    def _on_files_error(self, err: Exception, text: str, files: list) -> None:
+        """Put the message back so nothing has to be picked again."""
+        self._on_error(err)
+        if not self.files and not self.entry.get():
+            self.files = files
+            self.entry.insert(0, text)
+            self._show_files()
+
     def send(self) -> None:
         text = self.entry.get().strip()
-        if not text or self.busy:
+        files = self.files
+        if not (text or files) or self.busy:
             return
         if self.pending:
             self._sys("Approve or deny the pending action first.")
             return
         self.entry.delete(0, "end")
         self._finish_speech()
-        self.write(text, "you", "You")
+        self.write(with_names(text, [name for name, _ in files]), "you", "You")
+        self.files = []
+        self._show_files()
         self.busy = True
         self.send_btn.configure(state="disabled")
         self.set_state("thinking")
-        self._background(lambda: self.client.chat(text, self.cfg.use_tools), self._on_reply)
+        if files:
+            self._background(lambda: self.client.chat(text, self.cfg.use_tools, files), self._on_reply,
+                             lambda e: self._on_files_error(e, text, files))
+        else:
+            self._background(lambda: self.client.chat(text, self.cfg.use_tools), self._on_reply)
 
     def _confirm(self, approve: bool) -> None:
         if not self.pending or self.busy:

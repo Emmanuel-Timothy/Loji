@@ -2,14 +2,23 @@
 any PC with plain Python later)."""
 from __future__ import annotations
 
+import base64
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 
 class CoreError(Exception):
     pass
+
+
+def _b64(name: str, data: bytes | Path) -> str:
+    try:
+        return base64.b64encode(data if isinstance(data, bytes) else data.read_bytes()).decode("ascii")
+    except OSError as e:
+        raise CoreError(f"can't open {name} ({e.strerror or e})") from None
 
 
 class LojiClient:
@@ -34,6 +43,8 @@ class LojiClient:
                 detail = json.loads(e.read().decode("utf-8")).get("detail", "")
             except Exception:
                 detail = ""
+            if e.code in (422, 503) and isinstance(detail, str) and detail:
+                raise CoreError(detail) from None   # already written for people
             raise CoreError(f"HTTP {e.code}: {detail or e.reason}") from None
         except (urllib.error.URLError, OSError) as e:
             reason = getattr(e, "reason", e)
@@ -46,9 +57,13 @@ class LojiClient:
     def health(self) -> dict:
         return self._req("GET", "/health", timeout=5)
 
-    def chat(self, message: str, use_tools: bool | None = None) -> dict:
-        return self._req("POST", "/chat", {"message": message, "session_id": self.session_id,
-                                           "use_tools": use_tools})
+    def chat(self, message: str, use_tools: bool | None = None,
+             attachments: list[tuple[str, bytes | Path]] | None = None) -> dict:
+        """`attachments`: (name, bytes or a path to read)."""
+        body = {"message": message, "session_id": self.session_id, "use_tools": use_tools}
+        if attachments:
+            body["attachments"] = [{"name": n, "data": _b64(n, d)} for n, d in attachments]
+        return self._req("POST", "/chat", body)
 
     def confirm(self, run_id: str, approve: bool) -> dict:
         return self._req("POST", "/chat/confirm", {"run_id": run_id, "approve": approve})

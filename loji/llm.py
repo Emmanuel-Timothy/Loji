@@ -3,6 +3,7 @@
 endpoint cannot set per request."""
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 
 import httpx
@@ -18,6 +19,10 @@ class LLMReply:
 
 class LLMError(RuntimeError):
     pass
+
+
+class VisionMissing(LLMError):
+    """The vision model isn't set up; the text says how to fix it."""
 
 
 class OllamaClient:
@@ -42,6 +47,32 @@ class OllamaClient:
             raise LLMError(f"Ollama returned {r.status_code}: {r.text[:300]}")
         msg = r.json().get("message", {})
         return LLMReply(content=msg.get("content", ""), reasoning=msg.get("thinking") or None)
+
+    def look(self, jpeg: bytes, prompt: str, last: bool = True) -> str:
+        """What the vision model sees. It leaves the GPU after the last picture, so the main model
+        gets its memory back (both don't fit in 12 GB)."""
+        model = self.cfg.vision_model
+        if not model:
+            raise VisionMissing("I can't look at pictures: no vision_model is set in config.yaml.")
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(jpeg).decode()]}],
+            "stream": False,
+            "keep_alive": 0 if last else "2m",
+            "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 1500},
+        }
+        try:
+            r = self.http.post("/api/chat", json=payload)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Cannot reach Ollama at {self.cfg.ollama_host}: {e}") from e
+        if r.status_code == 404:
+            raise VisionMissing(f"I can't look at pictures yet. Install my vision model once with: ollama pull {model}")
+        if r.status_code != 200:
+            raise LLMError(f"The vision model failed ({r.status_code}): {r.text[:300]}")
+        text = (r.json().get("message", {}).get("content") or "").strip()
+        if not text:
+            raise LLMError("The vision model returned nothing for that picture. Try again.")
+        return text
 
     def ping(self) -> bool:
         try:
