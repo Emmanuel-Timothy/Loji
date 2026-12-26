@@ -19,7 +19,8 @@ The Approve / Deny step you know from the chat window and Telegram appears befor
 - clicking anything that sends, posts, deletes, buys, installs, confirms, closes and so on
   (English, Indonesian and Chinese labels), or a button without a name
 - pressing Enter, unless the app has `ask_before_enter: false`
-- replacing the text of a whole document
+- changing a text that was already open. In Notepad she writes on a new page instead, unless you ask her
+  to add to the open one
 - closing an app
 
 She does it only if the window is still the one you approved. A label this list doesn't know
@@ -30,6 +31,7 @@ is clicked without asking, so keep apps where a wrong click is expensive on `use
 - use File Explorer or a code editor (open only: they have a command line inside)
 - type into password fields
 - type when another window is in front
+- press Enter after text that came out wrong: she reads it back first
 
 ## What to expect
 Her model can't see pictures. She reads the names Windows gives to buttons and fields.

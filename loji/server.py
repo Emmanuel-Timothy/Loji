@@ -145,6 +145,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             done = await run_in_threadpool(do_in_app, req)
         except AppError as e:
             return say(p["session_id"], f"That didn't work: {e}", "concerned")
+        if req["action"] == "close":     # always the last step; asked to go on, the model tries to close it again
+            return say(p["session_id"], done, "happy")
         history = history_for_model(p["session_id"])
         try:
             if app.state.hermes is None:

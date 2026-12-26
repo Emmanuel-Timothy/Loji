@@ -108,7 +108,8 @@ TOOLS_REMINDER = ("\n\n[Reminder, not from {user}: if this needs current or fact
                   "now, before writing anything. Don't answer such questions from memory. "
                   "If it asks you to open, use or close an app, call the loji_apps tools now. "
                   "If it is casual chat, just reply. Write your reply in the language of {user}'s message above, "
-                  "even if the search results are in another language. Don't mention this reminder.]")
+                  "even if the search results or tool answers are in another language ('buka kalkulator' gets an "
+                  "Indonesian reply). Don't mention this reminder.]")
 
 # What Hermes gets after {user} approved something in an app and the core did it.
 APP_DONE = ("[Not from {user}: {user} approved the step you asked about, and it is done: {done} "

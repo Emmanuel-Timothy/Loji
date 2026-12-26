@@ -31,7 +31,7 @@ apps:
 class FakeUI:
     def __init__(self):
         self.open, self.log, self.elements, self.focus = {}, [], [], None
-        self.title = "Untitled"
+        self.title, self.new_page = "Untitled", True
 
     def resolve(self, app):
         if app.name == "Sneaky":     # its Start menu entry really starts cmd
@@ -51,8 +51,19 @@ class FakeUI:
     def look(self, win): return list(self.elements)
     def focused(self, win): return self.focus
     def click(self, win, e): self.log.append(("click", e.name))
-    def type(self, win, e, text, rep, enter): self.log.append(("type", e.name if e else None, text, rep, enter))
-    def key(self, win, key): self.log.append(("key", key))
+    def type(self, win, e, text, rep, enter):
+        self.log.append(("type", e.name if e else None, text, rep, enter))
+        if e:
+            e.value = text if rep else e.value + text
+        return True
+
+    def read(self, e): return e.value
+
+    def key(self, win, key):
+        self.log.append(("key", key))
+        if key == "ctrl+n" and self.new_page:
+            self.elements = [Element("Text", "document")]
+
     def close(self, win):
         self.log.append(("close", win.hwnd))
         return True
@@ -188,8 +199,44 @@ def test_replacing_a_document_asks(t):
     a.look_at_app("Notepad")
     assert a.type_text("Notepad", "x", replace=True).startswith("NOT DONE YET")
     store.drop_unasked_app_requests()
-    a.type_text("Notepad", "x")
-    assert ui.log[-1] == ("type", "Text", "x", False, False)
+    assert a.type_text("Notepad", "x", add_to_existing=True).startswith("NOT DONE YET")
+    assert "after the text" in store.waiting_app_request()[1]["summary"] and len(ui.log) == 1
+
+
+def test_open_notes_are_never_typed_into(t):
+    a, ui, store = t
+    mine = ui.elements = [Element("Text", "document", value="my novel")]
+    a.open_app("Notepad")
+    a.look_at_app("Notepad")
+    ui.new_page = False                        # e.g. a dialog came up instead
+    with pytest.raises(AppError, match="nothing was typed"):
+        a.type_text("Notepad", "x", 1)
+    ui.new_page = True
+    assert "new page" in a.type_text("Notepad", "halo", 1)
+    a.type_text("Notepad", " again")           # her own text: goes on, no third page
+    assert mine[0].value == "my novel" and ui.elements[0].value == "halo again"
+    assert [x[0] for x in ui.log] == ["launch", "key", "key", "type", "type"]
+
+
+def test_calculator_types_a_sum_and_sees_the_result(t):
+    a, ui, _ = t
+    ui.elements = [Element("Five", "button"), Element("Display is 19", "text")]
+    a.open_app("Notepad")
+    assert "type_text" in a.look_at_app("Notepad")
+    assert "Display is 19" in a.type_text("Notepad", "12+7=")
+
+
+def test_core_answers_a_close_itself(tmp_path, t):
+    a, ui, _ = t
+    def close():
+        a.open_app("Chat")
+        a.close_app("Chat")
+        return "ok"
+    hermes, client = core(tmp_path, t, [close])
+    with client as c:
+        rid = c.post("/chat", json={"message": "close Chat"}).json()["pending_action"]["run_id"]
+        assert c.post("/chat/confirm", json={"run_id": rid, "approve": True}).json()["reply"] == "Closed Chat."
+        assert len(hermes.inputs) == 1
 
 
 def test_perform_only_if_nothing_changed(t):
