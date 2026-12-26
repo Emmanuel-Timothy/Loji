@@ -1,6 +1,7 @@
 """SQLite storage: chat history and long-term facts."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -21,6 +22,11 @@ CREATE TABLE IF NOT EXISTS pending_actions (
     request_id  TEXT    NOT NULL,
     generation  INTEGER,
     summary     TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS app_requests (
+    id          TEXT    PRIMARY KEY,
+    payload     TEXT    NOT NULL,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS facts (
@@ -87,6 +93,29 @@ class Store:
 
     def delete_pending(self, run_id: str) -> None:
         self.conn.execute("DELETE FROM pending_actions WHERE run_id = ?", (run_id,))
+        self.conn.commit()
+
+    # things to do in an app that need an OK (written by loji/apps.py, which runs under Hermes)
+    def add_app_request(self, request_id: str, payload: dict) -> None:
+        self.conn.execute("INSERT INTO app_requests (id, payload) VALUES (?, ?)", (request_id, json.dumps(payload)))
+        self.conn.commit()
+
+    def waiting_app_request(self) -> tuple[str, dict] | None:
+        """The newest request nobody was asked about yet. Old ones are leftovers of a run that broke off."""
+        row = self.conn.execute(
+            "SELECT id, payload FROM app_requests WHERE created_at > datetime('now', '-10 minutes') "
+            "AND id NOT IN (SELECT run_id FROM pending_actions) ORDER BY created_at DESC, rowid DESC").fetchone()
+        return (row["id"], json.loads(row["payload"])) if row else None
+
+    def take_app_request(self, request_id: str) -> dict | None:
+        """Read and delete, so it can never run twice."""
+        row = self.conn.execute("SELECT payload FROM app_requests WHERE id = ?", (request_id,)).fetchone()
+        cur = self.conn.execute("DELETE FROM app_requests WHERE id = ?", (request_id,))
+        self.conn.commit()
+        return json.loads(row["payload"]) if row and cur.rowcount else None
+
+    def drop_unasked_app_requests(self) -> None:
+        self.conn.execute("DELETE FROM app_requests WHERE id NOT IN (SELECT run_id FROM pending_actions)")
         self.conn.commit()
 
     # facts

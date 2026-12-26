@@ -35,7 +35,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 OFF, STARTING, RUNNING, STOPPING, FAILED, SETUP = "off", "starting", "running", "stopping", "failed", "setup"
 ORDER = ("ollama", "hermes", "core", "avatar", "telegram")
-TITLES = {"ollama": "Model (Ollama)", "hermes": "Web search and PC status (Hermes)", "core": "Loji core",
+TITLES = {"ollama": "Model (Ollama)", "hermes": "Web, PC and apps (Hermes)", "core": "Loji core",
           "avatar": "Chat window", "telegram": "Telegram bot"}
 MODULES = {"core": "loji", "avatar": "clients.avatar", "telegram": "clients.telegram"}
 START_LIMIT = {"ollama": 40, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20}  # seconds
