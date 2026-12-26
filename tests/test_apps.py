@@ -37,7 +37,7 @@ apps:
 class FakeUI:
     def __init__(self):
         self.open, self.log, self.elements, self.focus = {}, [], [], None
-        self.title, self.new_page = "Untitled", True
+        self.title, self.new_page, self.missed = "Untitled", True, 0
 
     def resolve(self, app):
         if app.name == "Sneaky":     # its Start menu entry really starts cmd
@@ -67,7 +67,8 @@ class FakeUI:
 
     def key(self, win, key):
         self.log.append(("key", key))
-        if key == "ctrl+n" and self.new_page:
+        self.missed -= key == "ctrl+n"
+        if key == "ctrl+n" and self.new_page and self.missed < 0:
             self.elements, self.title = [Element("Text", "document")], "Untitled - Notepad"
 
     def close(self, win):
@@ -211,6 +212,15 @@ def test_replacing_a_document_asks(t):
     assert "after the text" in store.waiting_app_request()[1]["summary"] and len(ui.log) == 1
 
 
+def test_file_named_untitled_is_not_a_blank_page(t):
+    a, ui, _ = t
+    mine = ui.elements = [Element("Text", "document")]
+    ui.title, ui.missed = "untitled ideas.txt - Notepad", 1     # and Notepad misses the first Ctrl+N
+    a.open_app("Notepad")
+    assert "new page" in a.type_text("Notepad", "halo") and mine[0].value == ""
+    assert ui.log.count(("key", "ctrl+n")) == 2
+
+
 @pytest.mark.parametrize("text", ["my novel", ""])
 @pytest.mark.parametrize("args", [{}, {"replace": True}])
 def test_open_notes_are_never_typed_into(t, text, args):
@@ -225,7 +235,7 @@ def test_open_notes_are_never_typed_into(t, text, args):
     assert "new page" in a.type_text("Notepad", "halo", **args)
     a.type_text("Notepad", " again")           # her own text: goes on, no third page
     assert mine[0].value == text and ui.elements[0].value == "halo again"
-    assert [x[0] for x in ui.log] == ["launch", "key", "key", "type", "type"]
+    assert [x[0] for x in ui.log] == ["launch", "key", "key", "key", "type", "type"]
 
 
 def test_calculator_types_a_sum_and_sees_the_result(t):

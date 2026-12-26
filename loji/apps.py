@@ -352,15 +352,18 @@ class Apps:
 
     @staticmethod
     def _untitled(win: Window) -> bool:
-        return win.title.lower().startswith(UNTITLED)
+        return win.title.rsplit(" - ", 1)[0].lower().lstrip("*") in UNTITLED   # not "untitled ideas.txt"
 
     def _new_page(self, app: App, win: Window) -> tuple[Window, Element]:
         if self.store.waiting_app_request():
             raise AppError(WAITING)
+        old = win
         self.ui.key(win, "ctrl+n")
-        for _ in range(10):
+        for i in range(12):
             self.sleep(0.3)
             win = self._window(app)
+            if i == 5 and win == old:       # Notepad was still starting and missed it
+                self.ui.key(win, "ctrl+n")
             if not self._untitled(win):     # still the old page, or a question about it
                 continue
             pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
