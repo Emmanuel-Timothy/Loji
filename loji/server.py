@@ -246,8 +246,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
             message += attachments_reminder(body.message, cfg.user_name)
             budget = max(0, budget - used)
+        language = reply_language(body.message, cfg.user_name)
         if body.spoken and all_installed(cfg.voice_dir):
-            message += SPOKEN_REMINDER.format(user=cfg.user_name)
+            message += SPOKEN_REMINDER.format(user=cfg.user_name, language=language)
         history = history_for_model(body.session_id, body.message, budget)
 
         def store_user_message() -> None:
@@ -259,7 +260,6 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
-            language = reply_language(body.message, cfg.user_name)
             wanted = None if is_question(body.message) else asks_for_app(
                 body.message, app.state.apps.path if app.state.apps else APPS_FILE)
             before = store.last_app_call()

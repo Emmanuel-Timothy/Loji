@@ -149,10 +149,11 @@ write the words to say. You don't need a tool for it.
 
 # On the newest message only, when the reply will also be sent as a voice message. Older replies in the
 # history may say she can't do that, and an 8B model repeats them.
-SPOKEN_REMINDER = ("\n\n[Reminder, not from {user}: your reply will also be sent as a voice message in your own voice. "
-                   "Write the words you want to say, short and natural to listen to. For language practice, say the "
-                   "phrases yourself instead of giving links. Don't say you can't send "
-                   "voice messages, and don't mention this reminder.]")
+SPOKEN_REMINDER = ("\n\n[Reminder, not from {user}: a program turns your reply into a voice message in your own voice "
+                   "and sends it by itself. So write only the words {user} should hear, short and natural, in {language}. "
+                   "No stage directions, nothing about how you say it, and nothing about a voice message being sent. "
+                   "If {user} wants to practice a language, teach three to five useful phrases yourself, each with its "
+                   "meaning, and give no links. Never say you can't send voice messages. Don't mention this reminder.]")
 
 # Wraps a message that came with files or pictures; `files` is attachments.render() output. Written in
 # the first person: with "{user} sent ..." the model talked about him instead of to him.
