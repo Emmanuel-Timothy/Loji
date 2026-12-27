@@ -40,6 +40,8 @@ user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
 
+# Tooltips and menus are windows of their own. They are read along with the app, never taken for the app itself.
+POPUPS = {"#32768", "tooltips_class32", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge"}
 ULONG_PTR = ctypes.c_size_t
 
 
@@ -286,6 +288,8 @@ class WinUI:
             title = _text(user32.GetWindowTextW, hwnd)
             if not title or not user32.IsWindowVisible(hwnd):
                 continue
+            if _text(user32.GetClassNameW, hwnd) in POPUPS:
+                continue
             minimised = bool(user32.IsIconic(hwnd))
             cloaked = wt.DWORD()     # suspended, or on another virtual desktop
             dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
@@ -350,8 +354,8 @@ class WinUI:
                                       uia.CreatePropertyCondition(P_ENABLED, True))
         roots = [win.hwnd]
         pid = _pid(win.hwnd)
-        roots += [h for h in _enum(user32.EnumWindows)     # open classic menus are windows of their own
-                  if _text(user32.GetClassNameW, h) == "#32768" and user32.IsWindowVisible(h) and _pid(h) == pid]
+        roots += [h for h in _enum(user32.EnumWindows)     # open menus
+                  if _text(user32.GetClassNameW, h) in POPUPS and user32.IsWindowVisible(h) and _pid(h) == pid]
         out = []
         for hwnd in roots:
             found = uia.ElementFromHandle(hwnd).FindAllBuildCache(4, cond, cache)   # 4 = descendants
