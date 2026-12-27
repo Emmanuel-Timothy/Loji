@@ -35,8 +35,11 @@ MODELS = {
                   f"{RELEASES}/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2",
                   ("duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx",
                    "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin")),
-    "chinese": Model("Chinese voice", f"{RELEASES}/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
-                     ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt")),
+    # Matcha: as good as instant on a CPU. Kokoro sounds a little clearer, but takes longer to make than to play.
+    "chinese": Model("Chinese voice", f"{RELEASES}/tts-models/matcha-icefall-zh-en.tar.bz2",
+                     ("model-steps-3.onnx", "tokens.txt", "lexicon.txt")),
+    "vocoder": Model("Chinese voice, part 2", f"{RELEASES}/vocoder-models/vocos-16khz-univ.onnx",
+                     ("vocos-16khz-univ.onnx",)),
     "listen": Model("Listening", f"{RELEASES}/asr-models/sherpa-onnx-whisper-small.tar.bz2",
                     ("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"),
                     keep=("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt")),

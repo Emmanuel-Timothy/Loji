@@ -24,10 +24,10 @@ def _libs():
 
 
 class VoiceEngine:
-    def __init__(self, base: Path, speaker: int = 0, chinese_speaker: int = 3, speed: float = 1.05,
+    def __init__(self, base: Path, speaker: int = 0, speed: float = 1.05, chinese_speed: float = 0.9,
                  threads: int = 4):
-        self.base, self.speaker, self.chinese_speaker = Path(base), speaker, chinese_speaker
-        self.speed, self.threads = speed, threads
+        self.base, self.speaker = Path(base), speaker
+        self.speed, self.chinese_speed, self.threads = speed, chinese_speed, threads
         self._models: dict = {}
         self._locks = {k: threading.Lock() for k in ("main", "chinese", "listen")}
 
@@ -60,11 +60,14 @@ class VoiceEngine:
 
     def _load_chinese(self, d: Path):
         _, so, _ = _libs()
-        rules = [d / f for f in ("date-zh.fst", "number-zh.fst", "phone-zh.fst")]
+        if not installed(self.base, "vocoder"):
+            raise VoiceError("the voice isn't installed yet")
+        rules = [d / f"{name}{end}.fst" for name in ("phone", "date", "number") for end in ("", "-zh")]
         return self._tts(",".join(str(f) for f in rules if f.exists()),
-                         kokoro=so.OfflineTtsKokoroModelConfig(
-                             model=str(d / "model.int8.onnx"), voices=str(d / "voices.bin"),
-                             tokens=str(d / "tokens.txt"), lexicon=f"{d / 'lexicon-us-en.txt'},{d / 'lexicon-zh.txt'}"))
+                         matcha=so.OfflineTtsMatchaModelConfig(
+                             acoustic_model=str(d / "model-steps-3.onnx"),
+                             vocoder=str(model_dir(self.base, "vocoder") / "vocos-16khz-univ.onnx"),
+                             lexicon=str(d / "lexicon.txt"), tokens=str(d / "tokens.txt")))
 
     def _load_listen(self, d: Path):
         _, so, _ = _libs()
@@ -80,7 +83,7 @@ class VoiceEngine:
         cfg = so.GenerationConfig()
         cfg.speed = self.speed
         if key == "chinese":
-            cfg.sid = self.chinese_speaker
+            cfg.speed = self.chinese_speed      # one voice only; it slurs when rushed
         else:
             cfg.sid = self.speaker if speaker is None else speaker
             cfg.num_steps = 8

@@ -62,7 +62,7 @@ def main() -> None:
         return
     if what == "check":
         try:
-            check(VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_chinese_speaker, cfg.voice_speed,
+            check(VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_speed, cfg.voice_chinese_speed,
                               cfg.voice_threads))
         except VoiceError as e:
             sys.exit(str(e))

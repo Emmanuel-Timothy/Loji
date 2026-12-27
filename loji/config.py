@@ -31,8 +31,8 @@ class Config:
     agent_timeout_seconds: float = 300
     agent_poll_seconds: float = 1.0
     voice_speaker: int = 0
-    voice_chinese_speaker: int = 3
     voice_speed: float = 1.05
+    voice_chinese_speed: float = 0.9
     voice_threads: int = 4
 
     @property
@@ -74,7 +74,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
         agent_poll_seconds=float(a.get("poll_seconds", 1.0)),
         voice_speaker=int(v.get("speaker", 0)),
-        voice_chinese_speaker=int(v.get("chinese_speaker", 3)),
         voice_speed=float(v.get("speed", 1.05)),
+        voice_chinese_speed=float(v.get("chinese_speed", 0.9)),
         voice_threads=int(v.get("threads", 4)),
     )

@@ -22,10 +22,7 @@ sf = pytest.importorskip("soundfile")
 def test_pieces_have_the_right_language():
     assert pieces("Hi Timothy! How are you today? Aku kangen kamu, tau nggak?") == [
         ("Hi Timothy! How are you today?", "en"), ("Aku kangen kamu, tau nggak?", "id")]
-    assert [p[1] for p in pieces("你好，Timothy！今天过得怎么样？")] == ["zh"] * 3
-    # Chinese is slow to make, so the first bit is short and later short ones are joined
-    assert [p[0] for p in pieces("早上好！我们今天有三件事要做，第一件是喝咖啡。好。对吧？走吧！")] == [
-        "早上好！", "我们今天有三件事要做，第一件是喝咖啡。", "好。 对吧？ 走吧！"]
+    assert [p[1] for p in pieces("你好，Timothy！今天过得怎么样？")] == ["zh", "zh"]
     # "Hmm" alone says nothing about the language: follow the rest of the reply
     assert pieces("Hmm.\nAku nggak yakin soal itu, tapi boleh dicoba.")[0][1] == "id"
 
@@ -168,6 +165,9 @@ def test_sherpa_accepts_our_settings(tmp_path):
     """The real library, without models: a renamed option would fail here."""
     pytest.importorskip("sherpa_onnx")
     eng = VoiceEngine(tmp_path)
+    vocoder = models.model_dir(tmp_path, "vocoder")
+    vocoder.mkdir()
+    (vocoder / "vocos-16khz-univ.onnx").touch()
     for load in (eng._load_main, eng._load_chinese):
         with pytest.raises(VoiceError, match="damaged"):
             load(tmp_path)

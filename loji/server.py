@@ -70,8 +70,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                hermes: HermesClient | None = None, apps: Apps | None = None,
                voice: VoiceEngine | None = None) -> FastAPI:
     cfg = cfg or load_config()
-    voice = voice or VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_chinese_speaker,
-                                 cfg.voice_speed, cfg.voice_threads)
+    voice = voice or VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_speed,
+                                 cfg.voice_chinese_speed, cfg.voice_threads)
     installer = Installer(cfg.voice_dir)
 
     @asynccontextmanager

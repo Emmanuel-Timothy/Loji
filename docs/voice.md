@@ -6,7 +6,7 @@ Everything runs offline on the CPU, so the graphics card stays free for the lang
 | Job | Model | Runs in |
 |---|---|---|
 | English and Indonesian voice | Supertonic 3 (int8) | the core |
-| Chinese voice | Kokoro 82M v1.1-zh (int8), because Supertonic has no Chinese | the core |
+| Chinese voice | Matcha zh-en, because Supertonic has no Chinese | the core |
 | Understanding you | Whisper small (int8), limited to the three languages | the core |
 | Noticing when you stop talking | Silero VAD | the chat window |
 
@@ -39,7 +39,7 @@ you send one. Bots can't take live calls. Voice messages pass through Telegram's
 .\.venv\Scripts\python.exe -m loji.voice samples
 ```
 writes the five female voices, in English and Indonesian, to `data/voice/samples/`. Put the number you like in
-`config.yaml` under `voice: speaker`, then restart the core. `speed`, `chinese_speaker` and `threads` are there too.
+`config.yaml` under `voice: speaker`, then restart the core. `speed`, `chinese_speed` and `threads` are there too.
 
 ## API
 | Method | Path | |
@@ -56,4 +56,4 @@ writes the five female voices, in English and Indonesian, to `data/voice/samples
 - She mishears you: move closer to the mic, or type.
 - "damaged" voice files: delete `data/voice` and press Get voice again.
 
-Licences: Supertonic 3 weights OpenRAIL-M, Kokoro Apache 2.0, Whisper and Silero MIT.
+Licences: Supertonic 3 weights OpenRAIL-M, Matcha zh-en Apache 2.0, Whisper and Silero MIT.
