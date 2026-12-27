@@ -111,7 +111,7 @@ TOOLS_REMINDER = ("\n\n[Reminder, not from {user}: if this needs current or fact
                   "even if search results, tool answers or a text to be typed are in another language. Don't mention this reminder.]")
 
 # Sent once more when {user} asked for something in an app and the model answered without calling a tool.
-APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool, so nothing has happened in {app}. If the message above "
+APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does this, so it has not happened in {app}. If the message above "
                 "asks you to do something in an app, call the tools now and answer after that. Earlier replies in this "
                 "conversation don't count. If it only asks a question, answer it. Write your reply in {language}. "
                 "Don't mention this note.]")

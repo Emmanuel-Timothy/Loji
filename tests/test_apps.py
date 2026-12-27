@@ -281,6 +281,19 @@ def test_calculator_types_a_sum_and_sees_the_result(t):
     assert "Display is 19" in a.press_key("Sums", "escape")
 
 
+def test_typing_that_does_not_arrive_is_tried_again(t):
+    a, ui, _ = t
+    ui.elements = [Element("Display is 0", "text")]
+    a.open_app("Sums")
+    assert "may not have arrived" in a.type_text("Sums", "12+7=")
+    assert len(ui.log) == 3                 # launch and two tries
+    def arrives(*args):
+        FakeUI.type(ui, *args)
+        ui.elements = [Element("Display is 19", "text")]
+    ui.type = arrives
+    assert "Display is 19" in a.type_text("Sums", "12+7=") and len(ui.log) == 4
+
+
 def test_core_answers_a_close_itself(tmp_path, t):
     a, ui, _ = t
     def close():
@@ -390,17 +403,20 @@ def test_core_deny_and_switch_off(tmp_path, t):
 
 def test_core_catches_a_claim_without_doing(tmp_path, t):
     a, ui, _ = t
+    def only_open():
+        a.open_app("Notepad")
+        return "[emotion: happy]\nOpened and written!"
     lie = lambda: "[emotion: happy]\nDone, I wrote it!"
     def really():
         a.open_app("Notepad")
         a.type_text("Notepad", "halo")
         return "[emotion: happy]\nWritten!"
-    hermes, client = core(tmp_path, t, [lie, really, lie, lie, lie, lambda: "It is an editor."])
+    hermes, client = core(tmp_path, t, [lie, really, only_open, lie, lambda: "It is an editor."])
     with client as c:
         def ask(m): return c.post("/chat", json={"message": m}).json()["reply"]
         assert ask("open Notepad and write: halo") == "Written!" and ui.log[-1][2] == "halo"
-        assert "called no loji_apps tool" in hermes.inputs[1] and "in English" in hermes.inputs[1]
-        assert ask("buka Notepad dan tulis: beli susu").startswith("Maaf")      # twice nothing: say so
+        assert "called no loji_apps tool that does this" in hermes.inputs[1] and "in English" in hermes.inputs[1]
+        assert ask("buka Notepad dan tulis: beli susu").startswith("Maaf")      # only opened, then nothing: say so
         assert ask("how do I use Notepad?") == "It is an editor."              # a question may be answered
         assert not hermes.steps
 

@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from .apps import APPS_FILE, AppError, Apps, asks_for_app, make_apps
+from .apps import APPS_FILE, AppError, Apps, asks_for_app, make_apps, was_done
 from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
@@ -29,9 +29,9 @@ from .switches import read_tools_switch
 log = logging.getLogger("uvicorn.error")
 
 
-NOT_DONE = {"English": "I didn't actually do anything in {app} just now, sorry. Can you ask me once more?",
-            "Indonesian": "Maaf, barusan aku belum melakukan apa-apa di {app}. Coba minta sekali lagi, ya?",
-            "Chinese": "抱歉，我刚才其实没有在 {app} 里做任何操作。可以再说一次吗？"}
+NOT_DONE = {"English": "I didn't actually get that done in {app} just now, sorry. Can you ask me once more?",
+            "Indonesian": "Maaf, yang barusan di {app} sebenarnya belum aku lakukan. Coba minta sekali lagi, ya?",
+            "Chinese": "抱歉，刚才在 {app} 里的操作其实没有完成。可以再说一次吗？"}
 
 
 def is_question(message: str) -> bool:
@@ -191,23 +191,27 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
             language = reply_language(body.message, cfg.user_name)
-            wanted = asks_for_app(body.message, app.state.apps.path if app.state.apps else APPS_FILE)
+            wanted = None if is_question(body.message) else asks_for_app(
+                body.message, app.state.apps.path if app.state.apps else APPS_FILE)
             before = store.last_app_call()
             claimed = False
+
+            def missing(r: RunResult) -> bool:
+                return (r.status == "completed" and not store.waiting_app_request()
+                        and not was_done(body.message, store.app_calls_since(before)))
             try:
                 result = await run_in_threadpool(
                     app.state.hermes.start,
                     body.message + TOOLS_REMINDER.format(user=cfg.user_name, language=language),
                     system_prompt(tools=True), history)
-                if wanted and result.status == "completed" and store.last_app_call() == before:
+                if wanted and missing(result):
                     # Small models sometimes copy an earlier "done" from the history without doing anything
                     log.warning("Loji used no app tool for a request about %s. Asking once more.", wanted)
                     result = await run_in_threadpool(
                         app.state.hermes.start,
                         body.message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(tools=True), history)
-                    claimed = (result.status == "completed" and store.last_app_call() == before
-                               and not is_question(body.message))
+                    claimed = missing(result)
             except HermesUnavailable as e:
                 log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:

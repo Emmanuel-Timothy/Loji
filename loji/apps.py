@@ -181,6 +181,14 @@ DO_IN_APP = re.compile(r"\b(open|launch|start|run|close|quit|write|type|put|ente
                        r"|打开|启动|关闭|写|输入|点击|按|播放|用|计算", re.IGNORECASE)
 
 
+WRITE_IN_APP = re.compile(r"\b(write|type|tulis\w*|ketik\w*)\b|写|输入", re.IGNORECASE)
+
+
+def was_done(message: str, tools: set[str]) -> bool:
+    """Did the tools that ran fit the request at all? Opening an app is not writing in it."""
+    return bool(tools & {"type_text", "click", "press_key"} if WRITE_IN_APP.search(message) else tools)
+
+
 def asks_for_app(message: str, path: Path = APPS_FILE) -> str | None:
     """The listed app this message wants something done in, if it names one."""
     if not DO_IN_APP.search(message):
@@ -208,7 +216,6 @@ class Apps:
         self.lock = threading.Lock()
 
     def _app(self, name: str, use: bool = True) -> App:
-        self.store.log_app_call(name)
         app = find_app(load_apps(self.path)[0], name)
         # A name from the Start menu only shows here what it really starts.
         app = self.ui.resolve(app)
@@ -230,6 +237,7 @@ class Apps:
         return "\n".join(["Apps Loji may open:", *(lines or ["- none yet"]), *problems])
 
     def open_app(self, name: str) -> str:
+        self.store.log_app_call("open_app")
         app = self._app(name, use=False)
         windows = self.ui.windows(app)
         already = bool(windows)
@@ -249,6 +257,7 @@ class Apps:
         return text + (" To do something in it, call look_at_app next." if app.usable() else "")
 
     def look_at_app(self, name: str, find: str = "") -> str:
+        self.store.log_app_call("look_at_app")
         app = self._app(name)
         win = self._window(app)
         elements, controls = self._look(app, win)
@@ -282,6 +291,9 @@ class Apps:
         self.seen[app.name] = (win.hwnd, controls)
         return elements, controls
 
+    def _screen(self, win: Window) -> str:
+        return self._words(c for c in self.ui.look(win) if c.kind == "text")
+
     @staticmethod
     def _words(texts) -> str:
         return " | ".join(dict.fromkeys(e.name for e in texts))
@@ -301,6 +313,7 @@ class Apps:
         return controls[number - 1]
 
     def click(self, name: str, number: int) -> str:
+        self.store.log_app_call("click")
         app = self._app(name)
         win = self._window(app)
         e = self._element(app, win, number)
@@ -315,6 +328,7 @@ class Apps:
 
     def type_text(self, name: str, text: str, number: int = 0, press_enter: bool = False,
                   replace: bool = False, add_to_existing: bool = False) -> str:
+        self.store.log_app_call("type_text")
         app = self._app(name)
         win = self._window(app)
         if not text or len(text) > MAX_TYPE:
@@ -409,6 +423,7 @@ class Apps:
                        "Tell Timothy.")
 
     def press_key(self, name: str, key: str) -> str:
+        self.store.log_app_call("press_key")
         app = self._app(name)
         win = self._window(app)
         key = " ".join(key.lower().split()).replace(" + ", "+")
@@ -430,6 +445,7 @@ class Apps:
         return self._run(app, win, req, None)
 
     def close_app(self, name: str) -> str:
+        self.store.log_app_call("close_app")
         app = self._app(name)
         win = self._window(app)
         return self._ask(app, win, {"action": "close"}, f"Close {app.name} (window: {win.title})")
@@ -462,7 +478,7 @@ class Apps:
             raise AppError(WAITING)
         done = self._do(app, win, req, e)
         if e is None:    # a calculator, or a key: show the result right away
-            return f"{done} On screen now: {self._words(c for c in self.ui.look(win) if c.kind == 'text')[:MAX_TEXT]}"
+            return f"{done} On screen now: {self._screen(win)[:MAX_TEXT]}"
         if req["action"] == "type":
             return done
         return done + " Call look_at_app to see the result."
@@ -473,7 +489,16 @@ class Apps:
             self.ui.click(win, e)
             done = f'Clicked "{e.name or "the button"}" in {app.name}.'
         elif act == "type":
+            before = "" if e else self._screen(win)
             checked = self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+            if not e and before:
+                self.sleep(0.4)
+                if self._screen(win) == before:       # a window that just opened can miss it
+                    self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+                    self.sleep(0.4)
+                    if self._screen(win) == before:
+                        return (f"Nothing changed on the screen of {app.name}, so the text may not have arrived. "
+                                "If the screen doesn't show what you expect, try again or say so.")
             self.typed[app.name] = req["text"]
             done = f"Typed the text in {app.name}{' and pressed Enter' if req['enter'] else ''}."
             if e:

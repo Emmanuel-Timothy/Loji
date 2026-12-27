@@ -491,6 +491,22 @@ class WinUI:
                            f"...{now[-len(text) - 20:]!r}. Tell Timothy it went wrong.")
         return True
 
+    @staticmethod
+    def _focus_content(win: Window) -> None:
+        """A Store app that was just opened or restored can have the focus on its frame, which ignores typing."""
+        import comtypes
+        import comtypes.client
+        from comtypes.gen import UIAutomationClient as U
+        for h in _enum(user32.EnumChildWindows, win.hwnd):
+            if _text(user32.GetClassNameW, h) == "Windows.UI.Core.CoreWindow":
+                try:
+                    uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+                    uia.ElementFromHandle(h).SetFocus()
+                    time.sleep(0.1)
+                except comtypes.COMError:
+                    pass
+                return
+
     def _arrived(self, e: Element, wanted: str) -> tuple[bool, str]:
         now = ""
         for _ in range(10):
@@ -502,6 +518,8 @@ class WinUI:
 
     def _type_keys(self, win: Window, e: Element | None, text: str, replace_all: bool) -> bool:
         before = "" if replace_all or not e else self._read(e)
+        if not e:
+            self._focus_content(win)
         for gap in (0.03, 0.08):     # a busy PC can garble keys: once more, slower
             if e:
                 e.ref.SetFocus()

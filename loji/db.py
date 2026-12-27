@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS app_requests (
 );
 CREATE TABLE IF NOT EXISTS app_calls (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    app         TEXT    NOT NULL,
+    tool        TEXT    NOT NULL,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS facts (
@@ -124,13 +124,16 @@ class Store:
         self.conn.commit()
 
     # every use of an app tool, so the core can tell doing from saying
-    def log_app_call(self, app: str) -> None:
-        self.conn.execute("INSERT INTO app_calls (app) VALUES (?)", (app[:100],))
+    def log_app_call(self, tool: str) -> None:
+        self.conn.execute("INSERT INTO app_calls (tool) VALUES (?)", (tool,))
         self.conn.execute("DELETE FROM app_calls WHERE created_at < datetime('now', '-1 day')")
         self.conn.commit()
 
     def last_app_call(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM app_calls").fetchone()[0]
+
+    def app_calls_since(self, last: int) -> set[str]:
+        return {r["tool"] for r in self.conn.execute("SELECT tool FROM app_calls WHERE id > ?", (last,))}
 
     # facts
     def add_fact(self, fact: str) -> int:
