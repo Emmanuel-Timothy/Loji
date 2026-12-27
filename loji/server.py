@@ -25,8 +25,11 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER,
-                      attachments_reminder, build_system_prompt, parse_reply, reply_language)
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, NOT_HERSELF,
+                      PLAYFUL, SPOKEN_REMINDER, TONE_REMINDER, TOOLS_REMINDER, asks_what_she_is, attachments_reminder,
+                      build_system_prompt, parse_reply, reply_language, says_nothing, talks_like_an_assistant, tone,
+                      without_stock_lines)
+from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -54,6 +57,7 @@ class ChatIn(BaseModel):
     attachments: list[FileIn] = []
     session_id: str = Field(default="default", min_length=1, max_length=100)
     use_tools: bool | None = None   # None = the switch, else config agent.enabled
+    spoken: bool = False            # the client will send the reply as a voice message
 
     @model_validator(mode="after")
     def something_to_answer(self):
@@ -128,7 +132,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
     def system_prompt(tools: bool = False) -> str:
         facts = [f["fact"] for f in app.state.store.list_facts()]
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
-                                   f"{_dt.date.today():%A, %d %B %Y}" if tools else None)
+                                   f"{_dt.date.today():%A, %d %B %Y}" if tools else None,
+                                   voice=all_installed(cfg.voice_dir))
 
     def with_files(message: str, files: list[dict], question: str, budget: int) -> tuple[str, int]:
         text, used = render(files, question, budget)
@@ -145,14 +150,25 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             filled[mid], used = with_files(message, files[mid], question, budget)
             budget = max(0, budget - used)
         out = []
+        asked = {"id": 0, "content": ""}
         for m in past:
             content = filled.get(m["id"], m["content"])
-            if m["role"] == "assistant":  # show the model its own tag format
+            if m["role"] == "user":
+                asked = m
+            else:
+                if not asks_what_she_is(asked["content"]):
+                    content = without_stock_lines(content)
+                    if not content:      # nothing of her in it: leave out the question too
+                        if out and out[-1]["role"] == "user" and asked["id"] not in filled:
+                            out.pop()
+                        continue
+                # show the model its own tag format
                 content = f"[emotion: {m['emotion'] or 'neutral'}]\n{content}"
             out.append({"role": m["role"], "content": content})
         return out
 
-    def finish(session_id: str, result: RunResult, used_tools: bool) -> ChatOut:
+    def finish(session_id: str, result: RunResult, used_tools: bool, message: str | None = None) -> ChatOut:
+        """`message`: what the user wrote, when stock assistant lines may be cut from the answer to it."""
         store: Store = app.state.store
         if result.status == "waiting_for_approval":
             store.save_pending(session_id, result.run_id, result.approval)
@@ -169,6 +185,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                            emotion="concerned", session_id=session_id, used_tools=True,
                            pending_action=PendingAction(run_id=request_id, summary=req["summary"]))
         text, emotion = parse_reply(result.output)
+        if message is not None and talks_like_an_assistant(message, text):
+            text = without_stock_lines(text) or text
         return say(session_id, text, emotion, used_tools)
 
     def say(session_id: str, text: str, emotion: str, used_tools: bool = True) -> ChatOut:
@@ -244,7 +262,18 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
             message += attachments_reminder(body.message, cfg.user_name)
             budget = max(0, budget - used)
+        language = reply_language(body.message, cfg.user_name)
+        if body.spoken and all_installed(cfg.voice_dir):
+            message += SPOKEN_REMINDER.format(user=cfg.user_name, language=language)
+        phrases = "" if files else mandarin_lesson(body.message, language)
+        if phrases:
+            message += LESSON_REMINDER.format(user=cfg.user_name, phrases=phrases, language=language)
         history = history_for_model(body.session_id, body.message, budget)
+
+        past = store.recent_messages(body.session_id, 20)
+        how = tone([m["content"] for m in past if m["role"] == "user"] + [body.message], cfg.persona_name, cfg.user_name)
+        playful = how.startswith(PLAYFUL)
+        last_reply = next((m["content"] for m in reversed(past) if m["role"] == "assistant"), None)
 
         def store_user_message() -> None:
             mid = store.add_message(body.session_id, "user", body.message)
@@ -255,7 +284,6 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
-            language = reply_language(body.message, cfg.user_name)
             wanted = None if is_question(body.message) else asks_for_app(
                 body.message, app.state.apps.path if app.state.apps else APPS_FILE)
             before = store.last_app_call()
@@ -267,7 +295,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             try:
                 result = await run_in_threadpool(
                     app.state.hermes.start,
-                    message + TOOLS_REMINDER.format(user=cfg.user_name, language=language),
+                    message + TOOLS_REMINDER.format(name=cfg.persona_name, user=cfg.user_name, language=language, tone=how),
                     system_prompt(tools=True), history)
                 if wanted and missing(result):
                     # Small models sometimes copy an earlier "done" from the history without doing anything
@@ -277,6 +305,17 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(tools=True), history)
                     claimed = missing(result)
+                elif result.status == "completed" and playful and not files:
+                    text = parse_reply(result.output)[0]
+                    empty = talks_like_an_assistant(body.message, text) and says_nothing(without_stock_lines(text))
+                    repeated = text == last_reply and len(text) >= 40     # "Done!" twice is fine
+                    if ((empty or repeated) and not store.waiting_app_request() and not store.app_calls_since(before)):
+                        again = await run_in_threadpool(
+                            app.state.hermes.start,
+                            message + NOT_HERSELF.format(name=cfg.persona_name, user=cfg.user_name, language=language),
+                            system_prompt(tools=True), history)
+                        if again.status == "completed" and parse_reply(again.output)[0]:
+                            result = again
             except HermesUnavailable as e:
                 log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:
@@ -287,8 +326,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 if claimed:
                     return say(body.session_id, NOT_DONE[language if language in NOT_DONE else "English"].format(app=wanted),
                                "flustered")
-                return finish(body.session_id, result, used_tools=True)
+                return finish(body.session_id, result, used_tools=True,
+                              message=body.message if playful and not files else None)
 
+        if how != PLAYFUL:
+            message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))
         messages = [{"role": "system", "content": system_prompt()}, *history,
                     {"role": "user", "content": message}]
         try:

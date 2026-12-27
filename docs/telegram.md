@@ -52,7 +52,7 @@ Window 2 shows `@your_bot polling; only Telegram user 123456789 is answered ...`
 |---|---|
 | `/status` | core, model, Ollama, tools state |
 | `/tools on` / `off` / `auto` | tools for Telegram until the bot restarts (`auto` = `agent.enabled`) |
-| `/voice on` / `off` / `auto` | voice answers until the bot restarts (`auto` = when you send a voice message), see [voice.md](voice.md) |
+| `/voice on` / `off` / `auto` | voice answers until the bot restarts (`auto` = when you send or ask for a voice message), see [voice.md](voice.md) |
 | `/pending` | re-show an action waiting for approval |
 | `/help` | |
 

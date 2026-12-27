@@ -31,8 +31,8 @@ Actions that need your approval still need the Approve button.
 
 ## Telegram
 Send a voice message. She shows what she understood (🎤), answers in text, and sends a voice message too.
-`/voice on` makes her always answer with voice, `/voice off` never, `/voice auto` (the default) only when
-you send one. Bots can't take live calls. Voice messages pass through Telegram's servers, like any message there.
+You can also just type "send me a voice note". `/voice on` makes her always answer with voice, `/voice auto`
+(the default) when you send or ask for a voice message, `/voice off` only when you type that you want one. Bots can't take live calls. Voice messages pass through Telegram's servers, like any message there.
 
 ## Choosing her voice
 ```powershell

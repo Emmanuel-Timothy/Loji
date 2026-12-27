@@ -11,6 +11,8 @@ adalah akan sudah udah belum bisa mau ingin untuk dengan apa siapa kapan kenapa 
 karena kalau jika tapi tetapi atau lagi saja aja banget sekali sangat lebih seperti jadi biar supaya dong sih kok nih
 deh ya iya halo hai selamat pagi siang sore malam terima kasih makasih tolong maaf baik senang sayang kangen rindu
 hari sekarang nanti besok kemarin punya buat bikin sama semua jangan harus boleh pasti mungkin masih cuma hanya
+sampai jumpa kabar siapa nama kenal tanya bantuan mengerti ulangi bicara pelan jam berapa harganya lapar minum enak suka
+semangat apa-apa tidur artinya
 """.split())
 EN_WORDS = set("""i you he she we they it's i'm you're the a an and of to in is are was were be been not don't can can't
 will would could should want for with what who when why how where also because if but or just very more like so please
@@ -19,6 +21,13 @@ all must maybe still only my your our this that there here me it on at as from a
 """.split())
 END = re.compile(r"(?<=[.!?…])[\"')\]”’]*\s+|(?<=[。！？])[”’」』）]*|\n+")
 MAX_PIECE = 220
+# Small models write "(speaking softly)" or "（用温柔的语气说）" into a reply that will be spoken, and pinyin
+# after Chinese words, which the English voice can't read.
+ASIDE = re.compile(r"[(（](?=[^()（）]{0,80}(?:[说說][)）]|语气|語氣|声音|聲音|\b(?:berbicara|suara|nada|dengan (?:pelan|lembut|jelas)|"
+                   r"speaking|says?|softly|whisper\w*|voice|tone|giggl\w*)\b|[āǎēěīǐōǒūǔǖǘǚǜ]))[^()（）]{0,80}[)）]", re.I)
+# "Voice note sent.": true, but odd to hear inside that voice note.
+SENT = re.compile(r"(?:voice (?:note|message)|pesan suara|\bvn\b)s?\b.{0,20}\b(?:sent|terkirim|dikirim)\b|"
+                  r"\bsen[dt]\w*\b.{0,20}\bvoice (?:note|message)|语音.{0,4}已?发(?:送|出)", re.I)
 
 
 def clean(text: str) -> str:
@@ -29,6 +38,7 @@ def clean(text: str) -> str:
     text = re.sub(r"^[ \t]*(#{1,6}|>|[-*+•]|\d+[.)])\s+", "", text, flags=re.M)
     text = re.sub(r"^[ \t]*([-*_=][ \t]*){3,}$", "", text, flags=re.M)
     text = re.sub(r"[*`~|]+|(?<!\w)_+|_+(?!\w)", "", text)
+    text = ASIDE.sub("", text)
     text = "".join(c for c in text if c == "\n" or c in "+=<>$€£¥" or
                    unicodedata.category(c) not in ("So", "Sk", "Cs", "Cn", "Co", "Cf", "Cc", "Me")
                    and not 0xFE00 <= ord(c) <= 0xFE0F)
@@ -49,11 +59,12 @@ def language(text: str, whole: str = "") -> str:
 
 
 def by_script(text: str) -> list[tuple[str, str]]:
-    """Split a Chinese sentence around its English words: 我在用 Python 写代码 -> zh, en, zh."""
+    """Split a Chinese sentence around its other words: 我在用 Python 写代码 -> zh, en, zh."""
+    latin = " ".join(re.findall(r"[A-Za-z'’]+", text))
     out: list[tuple[str, str]] = []
     for bit in re.split(r"([A-Za-z](?:[\w .'’+#&/-]*[\w+#])?)", text, flags=re.ASCII):
         if any(c.isalnum() for c in bit):
-            out.append((bit.strip(), "en" if re.match("[A-Za-z]", bit) else "zh"))
+            out.append((bit.strip(), language(bit, latin) if re.match("[A-Za-z]", bit) else "zh"))
         elif out and bit.strip():               # punctuation belongs to what came before
             out[-1] = (out[-1][0] + bit.strip(), out[-1][1])
     return out
@@ -75,9 +86,11 @@ def _split_long(s: str) -> list[str]:
 def pieces(text: str) -> list[tuple[str, str]]:
     """[(sentence, language)], so the first one can play while the rest is still being made."""
     text = clean(text)
+    sentences = [s for s in END.split(text) if s]
+    sentences = [s for s in sentences if not (len(s) < 80 and SENT.search(s))] or sentences
     out: list[tuple[str, str]] = []
-    for sentence in END.split(text):
-        for s in _split_long((sentence or "").strip()):
+    for sentence in sentences:
+        for s in _split_long(sentence.strip()):
             if not any(c.isalnum() for c in s):
                 continue
             lang = language(s, text)
