@@ -107,8 +107,35 @@ Tools (available right now):
 TOOLS_REMINDER = ("\n\n[Reminder, not from {user}: if this needs current or factual information, call web_search "
                   "now, before writing anything. Don't answer such questions from memory. "
                   "If it asks you to open, use or close an app, call the loji_apps tools now. "
-                  "If it is casual chat, just reply. Write your reply in the language of {user}'s message above, "
+                  "If it is casual chat, just reply. Write your reply in {language}, "
                   "even if search results, tool answers or a text to be typed are in another language. Don't mention this reminder.]")
+
+# Sent once more when {user} asked for something in an app and the model answered without calling a tool.
+APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool, so nothing has happened in {app}. If the message above "
+                "asks you to do something in an app, call the tools now and answer after that. Earlier replies in this "
+                "conversation don't count. If it only asks a question, answer it. Write your reply in {language}. "
+                "Don't mention this note.]")
+
+_LANGUAGE_WORDS = {
+    "English": set("the a an and or to of in on is are was it this that you your i my me we what how who when where why can "
+                   "could would please open close write type use work out from with for do does not have hello hi thanks "
+                   "tell show find make play new".split()),
+    "Indonesian": set("yang dan atau di ke dari ini itu aku saya kamu mu apa bagaimana gimana siapa kapan mana kenapa bisa "
+                      "tolong buka tutup tulis ketik pakai untuk dengan tidak nggak gak ada halo makasih terima kasih "
+                      "berapa hitung cari cariin buat putar baru dong ya sudah lagi".split()),
+}
+
+
+def reply_language(message: str, user: str) -> str:
+    """What to call the reply's language in a prompt. Named only when the message makes it clear."""
+    if len(re.findall(r"[\u4e00-\u9fff]", message)) >= 2:
+        return "Chinese"
+    words = re.findall(r"[a-z]+", message.lower())
+    score = {k: sum(w in v for w in words) for k, v in _LANGUAGE_WORDS.items()}
+    if score["English"] != score["Indonesian"]:
+        return max(score, key=score.get)
+    return f"the language of {user}'s message above"
+
 
 # What Hermes gets after {user} approved something in an app and the core did it.
 APP_DONE = ("[Not from {user}: {user} approved the step you asked about, and it is done: {done} "

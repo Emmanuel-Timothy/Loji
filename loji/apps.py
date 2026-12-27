@@ -176,6 +176,27 @@ def find_app(apps: list[App], wanted: str) -> App:
                    f"{', '.join(a.name for a in apps) or 'nothing yet'}. Only Timothy can add apps, in apps.yaml.")
 
 
+DO_IN_APP = re.compile(r"\b(open|launch|start|run|close|quit|write|type|put|enter|click|press|play|use|calculate|"
+                       r"buka\w*|jalankan|tutup\w*|tulis\w*|ketik\w*|klik|tekan|putar\w*|pakai|gunakan|hitung\w*)\b"
+                       r"|打开|启动|关闭|写|输入|点击|按|播放|用|计算", re.IGNORECASE)
+
+
+def asks_for_app(message: str, path: Path = APPS_FILE) -> str | None:
+    """The listed app this message wants something done in, if it names one."""
+    if not DO_IN_APP.search(message):
+        return None
+    try:
+        apps = load_apps(path if path.exists() else EXAMPLE_FILE)[0]
+    except (AppError, OSError):
+        return None
+    for app in apps:
+        for name in (app.name, *app.aliases):
+            edge = r"\b" if name.isascii() else ""
+            if re.search(edge + re.escape(name) + edge, message, re.IGNORECASE):
+                return app.name
+    return None
+
+
 class Apps:
     """`ui` does the Windows part (loji/winui.py), a fake one in tests."""
 
@@ -187,6 +208,7 @@ class Apps:
         self.lock = threading.Lock()
 
     def _app(self, name: str, use: bool = True) -> App:
+        self.store.log_app_call(name)
         app = find_app(load_apps(self.path)[0], name)
         # A name from the Start menu only shows here what it really starts.
         app = self.ui.resolve(app)
@@ -325,8 +347,7 @@ class Apps:
         if self._has_pages(app):
             if e is None:
                 raise AppError(f"{app.name} shows no page to type on. Call look_at_app to see what it shows.")
-            if press_enter:          # the model adds this for no reason; a line break needs no key
-                text, press_enter = text + "\n", False
+            press_enter = False      # the model adds this for no reason; a line break can be in the text
             hers = there.strip() and not not_hers
             blank = not there.strip() and self._untitled(win)
             # Also when the page is an empty file, or `replace` is set: the model sets that for no reason
@@ -538,7 +559,7 @@ def build_server(apps: Apps):
                   add_to_existing: bool = False) -> str:
         """Type text into a field, in exactly the words Timothy gave, never translated: for "write: halo from Loji" the
         text is "halo from Loji". number: the field from look_at_app (0 = the only field). In Notepad it goes on a new
-        page if another text is open; add_to_existing=true adds to that text instead. replace=true clears the
+        page if another text is open; add_to_existing=true only if Timothy says to add to the open text. replace=true clears the
         field first. The answer says whether the text arrived correctly."""
         return answer(apps.type_text, app, text, number, press_enter, replace, add_to_existing)
 

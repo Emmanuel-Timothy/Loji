@@ -162,7 +162,7 @@ def test_look_click_type(t):
     assert "Send" not in a.look_at_app("Notepad", find="bold") and '3. button "Bold"' in a.look_at_app("Notepad", "bold")
     a.click("Notepad", 3)
     a.type_text("Notepad", "hi", 1, press_enter=True)      # an empty untitled page is used as it is
-    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi\n", False, False)]     # no key press in Notepad
+    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi", False, False)]     # no key press in Notepad
     with pytest.raises(AppError, match="password"):
         a.type_text("Notepad", "x", 5)
     with pytest.raises(AppError, match="not a text field"):
@@ -386,3 +386,35 @@ def test_core_deny_and_switch_off(tmp_path, t):
         write_tools_switch(tmp_path / "loji.db", False)
         assert "switched off" in c.post("/chat/confirm", json={"run_id": rid, "approve": True}).json()["reply"]
         assert ui.log == [("launch", "Chat")] and store.waiting_app_request() is None
+
+
+def test_core_catches_a_claim_without_doing(tmp_path, t):
+    a, ui, _ = t
+    lie = lambda: "[emotion: happy]\nDone, I wrote it!"
+    def really():
+        a.open_app("Notepad")
+        a.type_text("Notepad", "halo")
+        return "[emotion: happy]\nWritten!"
+    hermes, client = core(tmp_path, t, [lie, really, lie, lie, lie, lambda: "It is an editor."])
+    with client as c:
+        def ask(m): return c.post("/chat", json={"message": m}).json()["reply"]
+        assert ask("open Notepad and write: halo") == "Written!" and ui.log[-1][2] == "halo"
+        assert "called no loji_apps tool" in hermes.inputs[1] and "in English" in hermes.inputs[1]
+        assert ask("buka Notepad dan tulis: beli susu").startswith("Maaf")      # twice nothing: say so
+        assert ask("how do I use Notepad?") == "It is an editor."              # a question may be answered
+        assert not hermes.steps
+
+
+def test_no_second_run_when_no_app_was_asked_for(tmp_path, t):
+    hermes, client = core(tmp_path, t, [lambda: "A poem"])
+    with client as c:
+        assert c.post("/chat", json={"message": "write me a poem"}).json()["reply"] == "A poem"
+
+
+def test_reply_language():
+    from loji.persona import reply_language
+    for m, lang in [("open Notepad and write: halo from Loji", "English"), ("buka kalkulator", "Indonesian"),
+                    ("buka Notepad dan tulis: beli susu dan roti", "Indonesian"), ("打开计算器", "Chinese"),
+                    ("use Calculator to work out 12 + 7", "English"), ("weather in Jakarta?", "English")]:
+        assert reply_language(m, "Timothy") == lang, m
+    assert "Timothy's message" in reply_language("Spotify", "Timothy")
