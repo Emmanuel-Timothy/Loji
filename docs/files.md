@@ -25,8 +25,9 @@ Then restart Loji.
 ## How it works
 Her main model (`qwen3:8b`) can't see, so `qwen3-vl:4b-instruct` looks at the picture first and writes
 down what is there, and the main model answers from that. Her personality, memory and tools stay the same.
-The two models together are likely too big for 12 GB, so the vision model leaves the GPU after the last
-picture and the main one may have to load again. Expect a picture to take longer than a normal message.
+Measured on the 12 GB RTX 5070 Ti laptop: 7-12 s for a picture, under 1 s for a file, and about 40 s for a
+first picture that also had to load the models. Together they peak at 11.9 of 12.2 GB, so the vision model
+leaves the GPU right after the last picture. With a game open, pictures may be slower.
 
 - Long files: she gets the beginning plus the parts that share words with your question
   (`attachments.max_tokens`), and is told how much she sees. For a long document, ask specific questions.

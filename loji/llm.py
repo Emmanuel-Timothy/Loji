@@ -50,7 +50,7 @@ class OllamaClient:
 
     def look(self, jpeg: bytes, prompt: str, last: bool = True) -> str:
         """What the vision model sees. It leaves the GPU after the last picture, so the main model
-        gets its memory back (both don't fit in 12 GB)."""
+        gets its memory back (together they nearly fill 12 GB)."""
         model = self.cfg.vision_model
         if not model:
             raise VisionMissing("I can't look at pictures: no vision_model is set in config.yaml.")

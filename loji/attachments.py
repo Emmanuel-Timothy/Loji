@@ -328,7 +328,7 @@ def excerpt(text: str, question: str, budget: int) -> str:
     return out + (CUT if last != len(chunks) - 1 else "")
 
 
-def render(items: list[dict], question: str, budget: int, user: str) -> tuple[str, int]:
+def render(items: list[dict], question: str, budget: int) -> tuple[str, int]:
     """Attachments of one message as prompt text, and the tokens it took."""
     parts, used = {}, 0
     order = sorted(range(len(items)), key=lambda i: len(items[i]["text"]))
@@ -341,7 +341,7 @@ def render(items: list[dict], question: str, budget: int, user: str) -> tuple[st
             notes.append("content not shown any more; ask for the file again if you need it")
         elif CUT in shown and shown != a["text"]:
             notes.append(f"long file: you see about {max(1, 100 * len(shown) // len(a['text']))}% of it, "
-                         f"[...] marks gaps. Tell {user} when that limits your answer")
+                         f"[...] marks gaps. Say so when that limits your answer")
         what = "What you see in this picture" if a["kind"] == "image" else "Text of this file"
         body = re.sub(r"<(/?)attachment", r"(\1attachment", shown, flags=re.IGNORECASE)
         head = f"{what}{' (' + '; '.join(notes) + ')' if notes else ''}:"

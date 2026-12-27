@@ -23,8 +23,8 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER, build_system_prompt,
-                      parse_reply)
+from .persona import (APP_DONE, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER, attachments_reminder,
+                      build_system_prompt, parse_reply)
 from .switches import read_tools_switch
 
 log = logging.getLogger("uvicorn.error")
@@ -106,9 +106,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                                    f"{_dt.date.today():%A, %d %B %Y}" if tools else None)
 
     def with_files(message: str, files: list[dict], question: str, budget: int) -> tuple[str, int]:
-        text, used = render(files, question, budget, cfg.user_name)
-        return ATTACHMENTS_PROMPT.format(user=cfg.user_name, files=text,
-                                         message=message or NO_MESSAGE.format(user=cfg.user_name)), used
+        text, used = render(files, question, budget)
+        return ATTACHMENTS_PROMPT.format(files=text, message=message or NO_MESSAGE), used
 
     def history_for_model(session_id: str, question: str, budget: int) -> list[dict]:
         """Past messages. Files in them share `budget` tokens, the newest first."""
@@ -215,6 +214,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         message, budget = body.message, cfg.attachment_tokens
         if files:
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
+            message += attachments_reminder(body.message, cfg.user_name)
             budget = max(0, budget - used)
         history = history_for_model(body.session_id, body.message, budget)
 
