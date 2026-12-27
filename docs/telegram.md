@@ -4,6 +4,7 @@
 - **Long polling**: the bot asks Telegram for new messages over an outgoing HTTPS connection. No webhook, no open port, nothing on your PC is reachable from the internet.
 - **Locked to you**: only `TELEGRAM_ALLOWED_USER_ID`, in a private chat, gets answers. Everyone else (and any group) is ignored silently; the console logs `ignored update from user id ...`.
 - Same core `POST /chat`, own conversation (`session_id: telegram`), so the avatar and Telegram histories stay separate. Long-term facts are shared.
+- Send pictures, albums and files too, with your question as the caption ([files.md](files.md)).
 - Tool actions that need approval (M3) arrive with **✅ Approve / ❌ Deny** buttons.
 - The reply's emotion shows as one emoji in front (`show_emotion: false` in `config.yaml` turns it off).
 

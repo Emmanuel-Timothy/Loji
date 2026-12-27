@@ -17,6 +17,12 @@ agent:
   timeout_seconds: 300
   poll_seconds: 1.0
 
+attachments:
+  # Files and pictures sent from the chat window or Telegram. Read on this PC only.
+  vision_model: qwen3-vl:4b-instruct  # sees pictures and scanned pages: ollama pull qwen3-vl:4b-instruct
+  max_scanned_pages: 4        # per PDF; pages with real text have no limit
+  max_tokens: 6000            # room for file contents in one prompt; keep well under model.num_ctx
+
 telegram:
   # Telegram bot: python -m clients.telegram  (token + your user ID go in .env)
   # Long polling only: no webhook, no open port.
