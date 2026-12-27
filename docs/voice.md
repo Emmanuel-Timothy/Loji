@@ -34,6 +34,9 @@ Send a voice message. She shows what she understood (🎤), answers in text, and
 You can also just type "send me a voice note". `/voice on` makes her always answer with voice, `/voice auto`
 (the default) when you send or ask for a voice message, `/voice off` only when you type that you want one. Bots can't take live calls. Voice messages pass through Telegram's servers, like any message there.
 
+## Discord
+The same in direct messages from your accounts: send a voice message, or type that you want one ([discord.md](discord.md)).
+
 ## Choosing her voice
 ```powershell
 .\.venv\Scripts\python.exe -m loji.voice samples

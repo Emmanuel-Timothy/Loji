@@ -1,6 +1,6 @@
 # Files and pictures
 
-Send them from the chat window (**+** button, or Ctrl+V) or from Telegram (picture, album or file, with
+Send them from the chat window (**+** button, or Ctrl+V) or from Telegram or Discord (picture, album or file, with
 the question as the caption). A file without a question works too; ask afterwards.
 
 | Kind | How she reads it |
@@ -35,7 +35,7 @@ leaves the GPU right after the last picture. With a game open, pictures may be s
   she remembers the description, not the picture: for a detail it lacks, send it again with the question.
 - Only the extracted text is saved, in `data/loji.db`. The files themselves are not. Clearing the history
   removes it.
-- Reading happens on this PC. Anything sent through Telegram also passes through Telegram's servers.
+- Reading happens on this PC. Anything sent through Telegram or Discord also passes through their servers.
   With the internet switch on, she is told not to put private file content into web searches.
 
 Settings: `attachments:` in `config.yaml`. An empty `vision_model` turns pictures off.
