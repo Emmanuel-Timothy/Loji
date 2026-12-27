@@ -237,7 +237,9 @@ def test_voice_message_gets_text_and_voice_back(bot):
 
 
 def test_typed_request_for_a_voice_message(bot):
-    for text in ("Can you send a voice note?", "coba kirim vn dong", "你能发语音吗？", "say it out loud"):
+    for text in ("Can you send a voice note?", "coba kirim vn dong", "你能发语音吗？", "say it out loud",
+                 "Using your voice Give me audio practice Chinese", "Can you give me audio practice",
+                 "Using your voice? Send me a voice note"):
         bot.handle(msg(text))
         assert "voice" in bot.api.sent[-1] and bot.client.spoken, text
     for text in ("hai", "don't send me voice notes", "jangan kirim vn lagi ya", "不要发语音"):

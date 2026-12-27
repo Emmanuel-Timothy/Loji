@@ -95,8 +95,8 @@ def action_key(run_id: str) -> str:
 
 
 # "Send me a voice note", "vn dong", "发个语音". Off with a "don't" in front.
-_VOICE_WORDS = (r"voice[ -]?(?:note|message|msg|reply|clip)s?|\bvn\b|\bvoicenotes?\b|audio message|"
-                r"\b(?:in|with|use|hear) your voice\b|\b(?:out loud|aloud)\b|"
+_VOICE_WORDS = (r"voice[ -]?(?:note|message|msg|reply|clip)s?|\bvn\b|\bvoicenotes?\b|\baudio (?:message|note|practice|lesson|clip)s?|\b(?:give|send) me (?:an? |some )?audio\b|"
+                r"\b(?:in|with|use|using|hear) your voice\b|\b(?:out loud|aloud)\b|"
                 r"\bpesan suara|\brekaman suara|\b(?:pakai|pake|dengan|denger|dengar|dengerin|kirim) (?:pesan )?suara|"
                 r"语音|語音|用声音|你的声音|念给我|读给我|说给我听")
 _VOICE_RE = re.compile(_VOICE_WORDS, re.IGNORECASE)
