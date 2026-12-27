@@ -29,7 +29,7 @@ telegram:
   session_id: telegram        # its own conversation, separate from the avatar's
   use_tools: null             # null = follow agent.enabled; /tools on|off|auto changes it until restart
   show_emotion: true          # emoji in front of each reply
-  voice_replies: auto         # auto = answer a voice message with one | on | off; /voice changes it until restart
+  voice_replies: auto         # auto = when you send or ask for a voice message | on | off; /voice changes it until restart
   poll_timeout: 30            # seconds per getUpdates long poll
   skip_older_than_minutes: 10 # ignore messages sent while the bot was off
 

@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, fields, replace
@@ -50,7 +51,7 @@ HELP = ("Just write or send a voice message, in English, Bahasa Indonesia or 中
         "Put your question in the caption, or ask afterwards.\n\n"
         "/status  core and model status\n"
         "/tools on|off|auto  tools for this chat (auto = config.yaml)\n"
-        "/voice on|off|auto  voice answers (auto = when you send a voice message)\n"
+        "/voice on|off|auto  voice answers (auto = when you send or ask for a voice message)\n"
         "/pending  re-show an action waiting for your OK")
 
 
@@ -60,7 +61,7 @@ class Settings:
     session_id: str = "telegram"
     use_tools: bool | None = None
     show_emotion: bool = True
-    voice_replies: str = "auto"     # auto = when you send a voice message | on | off
+    voice_replies: str = "auto"     # auto = when you send or ask for a voice message | on | off
     poll_timeout: int = 30
     skip_older_than_minutes: float = 10
     bot_token: str = ""
@@ -91,6 +92,20 @@ def load_settings(path: str | Path | None = None) -> Settings:
 def action_key(run_id: str) -> str:
     """Short stable id for callback_data (Telegram allows 64 bytes; run ids can be longer)."""
     return hashlib.sha256(run_id.encode()).hexdigest()[:16]
+
+
+# "Send me a voice note", "vn dong", "发个语音". Off with a "don't" in front.
+_VOICE_WORDS = (r"voice[ -]?(?:note|message|msg|reply|clip)s?|\bvn\b|\bvoicenotes?\b|audio message|"
+                r"\b(?:in|with|use|hear) your voice\b|\b(?:out loud|aloud)\b|"
+                r"\bpesan suara|\brekaman suara|\b(?:pakai|pake|dengan|denger|dengar|dengerin|kirim) (?:pesan )?suara|"
+                r"语音|語音|用声音|你的声音|念给我|读给我|说给我听")
+_VOICE_RE = re.compile(_VOICE_WORDS, re.IGNORECASE)
+_NO_VOICE_RE = re.compile(r"(?:\b(?:don'?t|do not|stop|no|without|jangan|gak usah|ga usah|nggak usah|tanpa|berhenti)\b"
+                          r"|不要|不用|别)[^.!?。！？,，]{0,25}(?:" + _VOICE_WORDS + ")", re.IGNORECASE)
+
+
+def asks_for_voice(text: str) -> bool:
+    return bool(_VOICE_RE.search(text)) and not _NO_VOICE_RE.search(text)
 
 
 def album_id(upd: dict) -> str | None:
@@ -157,6 +172,7 @@ class LojiBot:
         choice = settings.voice_replies     # YAML reads a bare on/off as true/false
         self.voice = {True: "on", False: "off"}.get(choice, choice)
         self.spoken = False                 # was the message being answered a voice message?
+        self.asked = False                  # does it ask for one?
         self.offset: int | None = None
 
     # ---- polling -------------------------------------------------------------
@@ -227,7 +243,7 @@ class LojiBot:
             log.info("skipped message sent while the bot was offline")
             return
         chat_id, text = msg["chat"]["id"], (msg.get("text") or "").strip()
-        self.spoken = False
+        self.spoken = self.asked = False
         sound = msg.get("voice") or msg.get("audio")
         if sound:
             self.on_voice(chat_id, sound, msg["message_id"])
@@ -271,7 +287,7 @@ class LojiBot:
                 return
             self.voice = arg
             self.api.send_message(chat_id, f"Voice answers: {arg}"
-                                  + (" (when you send a voice message)" if arg == "auto" else ""))
+                                  + (" (when you send or ask for a voice message)" if arg == "auto" else ""))
         elif cmd == "pending":
             self.show_pending(chat_id, nothing_msg=True)
         else:
@@ -303,7 +319,6 @@ class LojiBot:
         self.on_text(chat_id, text, reply_to)
 
     def send_spoken(self, chat_id: int, text: str) -> None:
-        """The text was already sent, so a failure here is only logged."""
         try:
             with _Typing(self.api, chat_id, "record_voice"):
                 ogg = self.client.voice_speak(text, fmt="ogg")
@@ -311,6 +326,9 @@ class LojiBot:
                     self.api.send_voice(chat_id, ogg)
         except (CoreError, TelegramError) as e:
             log.warning("no voice message: %s", e)
+            self.api.send_message(chat_id, "⚠️ I couldn't make the voice message this time"
+                                  + (": press Get voice in the chat window on your PC first."
+                                     if "installed yet" in str(e) else "."))
 
     def on_files(self, chat_id: int, msg: dict) -> None:
         """Pictures and documents; an album comes as msg["album"] (see join_albums)."""
@@ -335,10 +353,13 @@ class LojiBot:
         self.on_text(chat_id, caption, msg["message_id"], files)
 
     def on_text(self, chat_id: int, text: str, reply_to: int, files: list[tuple[str, bytes]] | None = None) -> None:
+        self.asked = asks_for_voice(text)
+        extra = {"attachments": files} if files else {}
+        if self.will_speak():
+            extra["spoken"] = True
         try:
             with _Typing(self.api, chat_id):
-                r = (self.client.chat(text, use_tools=self.use_tools, attachments=files) if files
-                     else self.client.chat(text, use_tools=self.use_tools))
+                r = self.client.chat(text, use_tools=self.use_tools, **extra)
         except CoreError as e:
             if "409" in str(e):
                 self.api.send_message(chat_id, "I'm still waiting for your OK on this first:")
@@ -358,8 +379,11 @@ class LojiBot:
             text = f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} {text}"
         for part in split_text(text):
             self.api.send_message(chat_id, part)
-        if self.voice == "on" or self.voice == "auto" and self.spoken:
+        if self.will_speak():
             self.send_spoken(chat_id, reply)
+
+    def will_speak(self) -> bool:
+        return self.asked or self.voice == "on" or self.voice == "auto" and self.spoken
 
     # ---- confirm step (M3) ---------------------------------------------------
     def send_pending(self, chat_id: int, run_id: str, summary: str) -> None:

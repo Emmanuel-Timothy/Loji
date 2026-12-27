@@ -43,8 +43,9 @@ class FakeCore:
     def __init__(self):
         self.pending_items, self.chats, self.confirms, self.files = [], [], [], []
 
-    def chat(self, message, use_tools=None, attachments=None):
+    def chat(self, message, use_tools=None, attachments=None, spoken=False):
         self.files.append(attachments)
+        self.spoken = spoken
         self.chats.append((message, use_tools))
         if self.pending_items:
             raise CoreError("HTTP 409: An action is waiting for approval")
@@ -62,7 +63,11 @@ class FakeCore:
             raise CoreError("HTTP 503: the voice isn't installed yet")
         return audio.decode()
 
+    broken_voice = False
+
     def voice_speak(self, text, part=None, fmt="wav"):
+        if self.broken_voice:
+            raise CoreError("HTTP 503: no")
         return f"{fmt}:{text}".encode()
 
     def pending(self):
@@ -229,6 +234,20 @@ def test_voice_message_gets_text_and_voice_back(bot):
     assert "voice" in bot.api.sent[-1]
     bot.handle(msg("/voice off")); bot.handle(_voice("hai"))
     assert bot.api.sent[-1]["text"] == "😊 Halo Timothy!"
+
+
+def test_typed_request_for_a_voice_message(bot):
+    for text in ("Can you send a voice note?", "coba kirim vn dong", "你能发语音吗？", "say it out loud"):
+        bot.handle(msg(text))
+        assert "voice" in bot.api.sent[-1] and bot.client.spoken, text
+    for text in ("hai", "don't send me voice notes", "jangan kirim vn lagi ya", "不要发语音"):
+        bot.handle(msg(text))
+        assert "text" in bot.api.sent[-1] and not bot.client.spoken, text
+    bot.handle(msg("/voice off")); bot.handle(msg("send me a voice message"))
+    assert "voice" in bot.api.sent[-1]
+    bot.client.broken_voice = True
+    bot.handle(msg("send me a voice message"))
+    assert "couldn't make the voice message" in bot.api.sent[-1]["text"]
 
 
 def test_voice_problems_are_explained(bot):

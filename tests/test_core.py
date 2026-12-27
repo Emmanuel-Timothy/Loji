@@ -49,6 +49,19 @@ def test_system_prompt_rules():
     assert "Likes CTFs" in p and "[emotion: X]" in p
     assert "warm (kind, caring, affectionate)" in p
     assert "never at the user" in p and "{user}" not in p
+    assert "real voice" not in p and "real voice" in build_system_prompt("Loji", "Timothy", voice=True)
+
+
+def test_she_knows_when_her_reply_is_spoken(tmp_path, monkeypatch):
+    calls = []
+    with make_client(tmp_path, calls) as c:
+        c.post("/chat", json={"message": "hi", "spoken": True})      # voice not installed: no false promise
+        assert calls[-1]["messages"][-1]["content"] == "hi" and "real voice" not in calls[-1]["messages"][0]["content"]
+        monkeypatch.setattr("loji.server.all_installed", lambda d: True)
+        c.post("/chat", json={"message": "hi", "spoken": True})
+        sent = calls[-1]["messages"]
+        assert "real voice" in sent[0]["content"] and "voice message in your own voice" in sent[-1]["content"]
+        assert c.get("/history").json()["messages"][-2]["content"] == "hi"
 
 
 def test_conversation_survives_restart(tmp_path):
