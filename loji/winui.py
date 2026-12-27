@@ -440,6 +440,8 @@ class WinUI:
     @limited(240)
     def type(self, win: Window, e: Element | None, text: str, replace_all: bool, enter: bool) -> bool:
         """True if the text was read back and is right. Wrong text raises, before Enter is pressed."""
+        if not user32.IsWindow(win.hwnd):
+            raise AppError("That window is gone, so nothing was typed. Call open_app again.")
         if not user32.IsWindowEnabled(win.hwnd):
             raise AppError("The app is showing a dialog. Call look_at_app to see it.")
         field = 0

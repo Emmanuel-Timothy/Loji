@@ -123,8 +123,11 @@ def test_unlisted_window_is_not_found(apps):
 
 def test_never_types_into_another_window(apps):
     apps.open_app("Notepad")
-    with pytest.raises(AppError, match="front"):
-        apps.ui.type(Window(0x7FFFFFF0, "gone"), None, "secret", False, False)
+    gone = Window(0x7FFFFFF0, "gone")
+    with pytest.raises(AppError, match="gone"):
+        apps.ui.type(gone, None, "secret", False, False)
+    with pytest.raises(AppError, match="front"):       # what every key press checks first
+        apps.ui.key(gone, "enter")
     assert "secret" not in apps.look_at_app("Notepad")
 
 
