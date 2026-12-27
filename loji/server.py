@@ -26,7 +26,8 @@ from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
 from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER,
-                      attachments_reminder, build_system_prompt, parse_reply, reply_language)
+                      asks_what_she_is, attachments_reminder, build_system_prompt, parse_reply, reply_language,
+                      without_stock_lines)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -145,9 +146,19 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             filled[mid], used = with_files(message, files[mid], question, budget)
             budget = max(0, budget - used)
         out = []
+        asked = {"id": 0, "content": ""}
         for m in past:
             content = filled.get(m["id"], m["content"])
-            if m["role"] == "assistant":  # show the model its own tag format
+            if m["role"] == "user":
+                asked = m
+            else:
+                if not asks_what_she_is(asked["content"]):
+                    content = without_stock_lines(content)
+                    if not content:      # nothing of her in it: leave out the question too
+                        if out and out[-1]["role"] == "user" and asked["id"] not in filled:
+                            out.pop()
+                        continue
+                # show the model its own tag format
                 content = f"[emotion: {m['emotion'] or 'neutral'}]\n{content}"
             out.append({"role": m["role"], "content": content})
         return out
@@ -267,7 +278,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             try:
                 result = await run_in_threadpool(
                     app.state.hermes.start,
-                    message + TOOLS_REMINDER.format(user=cfg.user_name, language=language),
+                    message + TOOLS_REMINDER.format(name=cfg.persona_name, user=cfg.user_name, language=language),
                     system_prompt(tools=True), history)
                 if wanted and missing(result):
                     # Small models sometimes copy an earlier "done" from the history without doing anything
