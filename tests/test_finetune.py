@@ -12,19 +12,17 @@ CHAT = [{"role": "system", "content": "S"}, {"role": "user", "content": "one"},
 
 
 def test_render_matches_ollama_no_think_template():
-    first, second = render(CHAT)
-    think = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
-    assert first == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\none /no_think<|im_end|>\n" + think,
-                     "[emotion: happy]\nA<|im_end|>")
-    # Earlier turns: no /no_think and no think block, only the last user message gets it.
-    assert second[0] == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\none<|im_end|>\n"
-                         "<|im_start|>assistant\n[emotion: happy]\nA<|im_end|>\n"
-                         "<|im_start|>user\ntwo /no_think<|im_end|>\n" + think)
+    # Only the last user message gets /no_think; earlier replies are context without a think block.
+    assert render(CHAT) == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\none<|im_end|>\n"
+                            "<|im_start|>assistant\n[emotion: happy]\nA<|im_end|>\n"
+                            "<|im_start|>user\ntwo /no_think<|im_end|>\n"
+                            "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+                            "[emotion: sad]\nB<|im_end|>")
 
 
 def test_only_the_reply_is_trained_on(capsys):
     tok = lambda text, add_special_tokens: {"input_ids": [ord(c) for c in text]}
-    pairs = render(CHAT)
+    pairs = [render(CHAT[:3]), render(CHAT)]
     row = encode(tok, pairs[:1], 10_000)[0]
     assert "".join(chr(i) for i in row["labels"] if i != IGNORE) == pairs[0][1]
     assert len(row["labels"]) == len(row["input_ids"])
