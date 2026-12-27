@@ -264,3 +264,25 @@ def test_voice_switch(root, parts, tmp_path):
     assert parts.voice_on() is True and "Get voice" in app.notice.cget("text")
     app.quit = lambda: None
     app.closed.set()
+
+
+def test_memory_window(root, parts, tmp_path):
+    from clients.control.app import ControlApp, MemoryWindow
+    app = ControlApp(root, parts, poll=False, style_file=tmp_path / "avatar.json")
+    app.show_memory()
+    assert "Start Loji first" in app.notice.cget("text")
+
+    class Core:
+        saved = [{"id": 1, "fact": "Timothy's cat is Mochi."}, {"id": 2, "fact": "Timothy hates coffee."}]
+
+        def facts(self):
+            return list(self.saved)
+
+        def forget_fact(self, fact_id):
+            self.saved = [f for f in self.saved if f["id"] != fact_id]
+    win = MemoryWindow(app, Core())
+    assert until(lambda: app.pump() or len(win.buttons) == 2)
+    assert win.labels[0].cget("text") == "Timothy hates coffee."
+    win.buttons[2].invoke()
+    assert until(lambda: app.pump() or len(win.buttons) == 1) and win.labels[0].cget("text") == "Timothy's cat is Mochi."
+    app.closed.set()

@@ -326,3 +326,21 @@ def test_api_hides_token_in_errors():
     with pytest.raises(TelegramError) as e:
         api.get_me()
     assert "SECRET" not in str(e.value)
+
+
+def test_memory_commands():
+    class Core(FakeCore):
+        saved = [{"id": 3, "fact": "Timothy likes nasi goreng."}]
+
+        def facts(self):
+            return list(self.saved)
+
+        def forget_fact(self, fact_id):
+            self.saved = [f for f in self.saved if f["id"] != fact_id]
+    api, core = FakeAPI(), Core()
+    bot = LojiBot(Settings(bot_token="t", allowed_user_id=ME), api, core)
+    for text in ("/memory", "/forget", "/forget 9", "/forget 3", "/memory"):
+        bot.on_command(ME, text)
+    sent = [m["text"] for m in api.sent]
+    assert "3. Timothy likes nasi goreng." in sent[0] and "number from /memory" in sent[1]
+    assert "no memory number 9" in sent[2] and sent[3] == "Forgotten: Timothy likes nasi goreng." and "Nothing yet" in sent[4]

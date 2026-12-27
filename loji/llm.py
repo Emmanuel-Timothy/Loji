@@ -4,6 +4,7 @@ endpoint cannot set per request."""
 from __future__ import annotations
 
 import base64
+import json
 from dataclasses import dataclass
 
 import httpx
@@ -47,6 +48,26 @@ class OllamaClient:
             raise LLMError(f"Ollama returned {r.status_code}: {r.text[:300]}")
         msg = r.json().get("message", {})
         return LLMReply(content=msg.get("content", ""), reasoning=msg.get("thinking") or None)
+
+    def ask_json(self, messages: list[dict], schema: dict) -> dict | None:
+        """A short job for the main model, answered as JSON. None when the answer isn't usable."""
+        payload = {
+            "model": self.cfg.model_name, "messages": messages, "stream": False, "think": False, "format": schema,
+            # the same num_ctx as chat(), or Ollama would load the model again
+            "options": {"num_ctx": self.cfg.num_ctx, "temperature": 0, "num_predict": 500},
+        }
+        try:
+            r = self.http.post("/api/chat", json=payload)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Cannot reach Ollama at {self.cfg.ollama_host}: {e}") from e
+        if r.status_code != 200:
+            raise LLMError(f"Ollama returned {r.status_code}: {r.text[:300]}")
+        text = r.json().get("message", {}).get("content") or ""
+        try:
+            answer = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        except ValueError:
+            return None
+        return answer if isinstance(answer, dict) else None
 
     def look(self, jpeg: bytes, prompt: str, last: bool = True) -> str:
         """What the vision model sees. It leaves the GPU after the last picture, so the main model

@@ -13,6 +13,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Files and pictures from the chat window and Telegram: done, see [docs/files.md](docs/files.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
+- Memory: she saves lasting facts about you by herself, see [docs/memory.md](docs/memory.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
 
 ## Layout
@@ -21,6 +22,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `config.yaml` | model name, Ollama host, think on/off, context size, port, DB path |
 | `loji/persona.py` | system prompt, emotion list, tag parsing |
 | `loji/db.py` | SQLite: `messages` (history) and `facts` (long-term memory) |
+| `loji/memory.py` | picks lasting facts out of chats, forgets on request ([docs/memory.md](docs/memory.md)) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |

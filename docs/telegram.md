@@ -53,6 +53,7 @@ Window 2 shows `@your_bot polling; only Telegram user 123456789 is answered ...`
 | `/status` | core, model, Ollama, tools state |
 | `/tools on` / `off` / `auto` | tools for Telegram until the bot restarts (`auto` = `agent.enabled`) |
 | `/voice on` / `off` / `auto` | voice answers until the bot restarts (`auto` = when you send or ask for a voice message), see [voice.md](voice.md) |
+| `/memory`, `/forget 3` | what she remembers about you, and deleting number 3, see [memory.md](memory.md) |
 | `/pending` | re-show an action waiting for approval |
 | `/help` | |
 

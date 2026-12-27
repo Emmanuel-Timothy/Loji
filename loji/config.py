@@ -25,6 +25,9 @@ class Config:
     history_messages: int
     persona_name: str
     user_name: str
+    memory_learn: bool = True
+    memory_learn_after: float = 20
+    memory_facts: int = 40
     agent_enabled: bool = False
     hermes_url: str = "http://127.0.0.1:8642"
     hermes_api_key: str = ""
@@ -72,6 +75,9 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         port=int(s.get("port", 8765)),
         db_path=db_path,
         history_messages=int(mem.get("history_messages", 20)),
+        memory_learn=bool(mem.get("learn", True)),
+        memory_learn_after=float(mem.get("learn_after_seconds", 20)),
+        memory_facts=int(mem.get("facts_in_prompt", 40)),
         persona_name=p.get("name", "Loji"),
         user_name=p.get("user_name", "Timothy"),
         agent_enabled=bool(a.get("enabled", False)),
