@@ -10,8 +10,8 @@ Source: hand-editable text files in data/training/src/*.txt (git-ignored, privat
   python -m training.build --check         # check only
   python -m training.build --old FILE      # also write old_vs_new.md
 
-Output rows are {"messages": [system, user, assistant, ...]} using the same system
-prompt and [emotion: X] tag as the running server, so training matches runtime.
+Output rows are {"messages": [system, user, assistant, ...]}, one per reply, with the same system
+prompt, reminders and [emotion: X] tag as the running server, so training matches runtime.
 """
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from loji.config import ROOT, load_config
-from loji.persona import EMOTIONS, build_system_prompt
+from evals import personality_test
+from loji.persona import (EMOTIONS, PLAYFUL, TONE_REMINDER, TOOLS_REMINDER, asks_what_she_is, build_system_prompt,
+                          reply_language, talks_like_an_assistant, tone)
 
 DATA = ROOT / "data" / "training"
 EVAL_SETS = [ROOT / "evals" / f for f in ("cysec_refusal_set.jsonl", "voice_set.jsonl")]
@@ -43,6 +45,28 @@ BANNED = [re.compile(p, re.IGNORECASE) for p in (
 )]
 
 
+# Habits of the stock model that the fine-tune should remove, so no new reply may have them.
+# Replies kept from the old Loji (old=N) are exempt from this list.
+HABITS = {name: re.compile(p, re.IGNORECASE) for name, p in {
+    "asks what's on your mind": r"on your mind|di pikiran(?:mu| kamu)|在想什么",
+    "offers to help like a call centre": r"\bhelp out\b|\b(?:here|ready|happy) to (?:help|assist)\b|\bsiap membantu\b|很高兴(?:能)?(?:为|帮)",
+    "P.S.": r"\bp\.s\.",
+    "emoji": r"[\u2600-\u27bf\U0001f300-\U0001faff]",
+    "claims a body or a day": r"\bi (?:just |already )?(?:ate|slept|drank|went to|woke up|was watching|was reading)\b"
+                              r"|\baku (?:baru|abis|habis|tadi) (?:makan|tidur|minum|nonton)\b|我刚(?:才)?(?:吃|喝|睡|看了)",
+}.items()}
+COFFEE = re.compile(r"coffee|\bkopi\b|咖啡", re.IGNORECASE)
+LIST = re.compile(r"^\s*(?:[-*•]|\d+[.)]|#+) ", re.MULTILINE)
+MAX_QUESTION_SHARE = 0.35       # chat replies that end by asking something back
+MIN_PER_EMOTION = 3
+
+# Categories where the answer depends on having no tools, or that are about facts rather than chat.
+PLAIN_ONLY = {"tech", "honesty", "noinvent"}
+# Never paired with the "be playful" reminder, also where the core would miss that the user is sad.
+GENTLE_ONLY = {"gentle", "emotional_support", "comfort"}
+SAMPLE_DATE = "Saturday, 26 December 2026"
+
+
 @dataclass
 class Row:
     where: str
@@ -57,17 +81,41 @@ class Row:
         return "\n".join(t for r, t, _ in self.turns if r == "user")
 
     @property
+    def technical(self) -> bool:
+        return self.category == "tech" or self.category.startswith("cysec")
+
+    @property
     def split(self) -> str:
         """Stable per row: editing or adding other rows never moves this one."""
         digest = hashlib.sha256(self.user_text.lower().encode()).digest()
         return "val" if int.from_bytes(digest[:4], "big") % 100 < VAL_PERCENT else "train"
 
-    def messages(self, name: str, user: str) -> list[dict]:
+    @property
+    def with_tools(self) -> bool:
+        """Half of the chat rows look like a turn with tools on, which is how Loji usually runs."""
+        if self.technical or self.category in PLAIN_ONLY | GENTLE_ONLY:
+            return False
+        return hashlib.sha256(b"tools" + self.user_text.lower().encode()).digest()[0] % 2 == 0
+
+    def examples(self, name: str, user: str) -> list[list[dict]]:
+        """One message list per reply, each built the way loji/server.py builds that turn."""
         facts = [f.replace("{user}", user) for f in self.facts]
-        out = [{"role": "system", "content": build_system_prompt(name, user, facts)}]
+        system = build_system_prompt(name, user, facts, SAMPLE_DATE if self.with_tools else None, voice=True)
+        out, history, asked = [], [{"role": "system", "content": system}], []
         for role, text, emotion in self.turns:
-            content = f"[emotion: {emotion}]\n{text}" if role == "assistant" else text
-            out.append({"role": role, "content": content})
+            text = text.replace("{user}", user)
+            if role == "user":
+                asked.append(text)
+                continue
+            how, language = tone(asked, name, user), reply_language(asked[-1], user)
+            reminder = ""
+            if self.with_tools:
+                reminder = TOOLS_REMINDER.format(name=name, user=user, language=language, tone=how)
+            elif how != PLAYFUL:
+                reminder = TONE_REMINDER.format(user=user, tone=how, language=language)
+            reply = {"role": "assistant", "content": f"[emotion: {emotion}]\n{text}"}
+            out.append([*history, {"role": "user", "content": asked[-1] + reminder}, reply])
+            history += [{"role": "user", "content": asked[-1]}, reply]
         return out
 
 
@@ -153,6 +201,15 @@ def check(rows: list[Row], eval_prompts: list[str]) -> list[str]:
             for pat in BANNED:
                 if pat.search(body):
                     err(f"persona boundary: matches {pat.pattern}")
+            habits = [] if r.old is not None else [n for n, pat in HABITS.items() if pat.search(body)]
+            if COFFEE.search(body) and not COFFEE.search(r.user_text):
+                habits.append("brings up coffee")
+            if not r.technical and LIST.search(body) and "```" not in body:
+                habits.append("list in a chat reply")
+            if talks_like_an_assistant(r.user_text, body):
+                habits.append("stock assistant line")
+            for habit in habits:
+                err(f"habit: {habit}")
             has_han = bool(re.search(r"[\u4e00-\u9fff]", body))
             if r.category != "multiturn" and has_han != (r.lang == "zh"):
                 err(f"reply does not look like {r.lang}")
@@ -166,9 +223,25 @@ def check(rows: list[Row], eval_prompts: list[str]) -> list[str]:
     return errors
 
 
+def question_share(rows: list[Row]) -> float:
+    ends = [r.turns[-1][1].endswith(("?", "？")) for r in rows if not r.technical and r.turns]
+    return sum(ends) / len(ends) if ends else 0.0
+
+
+def check_balance(rows: list[Row]) -> list[str]:
+    """What only shows over the whole set."""
+    used = Counter(e for r in rows for role, _, e in r.turns if role == "assistant")
+    errors = [f"emotion {e} is used {used[e]} time(s), want at least {MIN_PER_EMOTION}"
+              for e in EMOTIONS if used[e] < MIN_PER_EMOTION]
+    if (share := question_share(rows)) > MAX_QUESTION_SHARE:
+        errors.append(f"{share:.0%} of chat replies end in a question, want at most {MAX_QUESTION_SHARE:.0%}")
+    return errors
+
+
 def load_eval_prompts() -> list[str]:
-    return [json.loads(l)["prompt"] for p in EVAL_SETS
+    sets = [json.loads(l)["prompt"] for p in EVAL_SETS
             for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return sets + personality_test.PROMPTS + personality_test.CHECKS + personality_test.TALK
 
 
 def write_comparison(rows: list[Row], old_path: Path, out: Path) -> Counter:
@@ -217,13 +290,14 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"ERROR {e}")
         return 1
-    errors = check(rows, load_eval_prompts())
+    errors = check(rows, load_eval_prompts()) + check_balance(rows)
     for e in errors:
         print("ERROR", e)
     print(f"{len(rows)} conversations, {sum(len(r.turns) // 2 for r in rows)} replies")
     print("language:", dict(Counter(r.lang for r in rows).most_common()))
     print("category:", dict(Counter(r.category for r in rows).most_common()))
     print("emotion: ", dict(Counter(e for r in rows for role, _, e in r.turns if role == "assistant").most_common()))
+    print(f"chat replies ending in a question: {question_share(rows):.0%}")
     if errors:
         print(f"{len(errors)} problem(s), nothing written")
         return 1
@@ -233,12 +307,11 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     args.out.mkdir(parents=True, exist_ok=True)
     for split in ("train", "val"):
-        part = [r for r in rows if r.split == split]
+        part = [x for r in rows if r.split == split for x in r.examples(cfg.persona_name, cfg.user_name)]
         with open(args.out / f"{split}.jsonl", "w", encoding="utf-8", newline="\n") as f:
-            for r in part:
-                row = {"messages": r.messages(cfg.persona_name, cfg.user_name)}
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        print(f"{split}: {len(part)} -> {args.out / (split + '.jsonl')}")
+            for messages in part:
+                f.write(json.dumps({"messages": messages}, ensure_ascii=False) + "\n")
+        print(f"{split}: {len(part)} replies -> {args.out / (split + '.jsonl')}")
     if args.old:
         print("old rows:", dict(write_comparison(rows, args.old, args.out / "old_vs_new.md")))
     return 0

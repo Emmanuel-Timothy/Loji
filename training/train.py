@@ -23,27 +23,23 @@ IGNORE = -100
 END = "<|im_end|>"
 
 
-def render(messages: list[dict]) -> list[tuple[str, str]]:
-    """One conversation -> one (prompt, reply) pair per assistant turn."""
-    pairs = []
-    for i, m in enumerate(messages):
-        if m["role"] != "assistant":
-            continue
-        last_user = max(j for j in range(i) if messages[j]["role"] == "user")
-        prompt = ""
-        for j, h in enumerate(messages[:i]):
-            suffix = " /no_think" if j == last_user else ""
-            prompt += f"<|im_start|>{h['role']}\n{h['content']}{suffix}{END}\n"
-        prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n"
-        pairs.append((prompt, m["content"] + END))
-    return pairs
+def render(messages: list[dict]) -> tuple[str, str]:
+    """(prompt, reply). Only the last reply is trained on; earlier ones are context, and the
+    dataset has a row of its own for each of them."""
+    *before, reply = messages
+    last_user = max(j for j, m in enumerate(before) if m["role"] == "user")
+    prompt = ""
+    for j, m in enumerate(before):
+        suffix = " /no_think" if j == last_user else ""
+        prompt += f"<|im_start|>{m['role']}\n{m['content']}{suffix}{END}\n"
+    return prompt + "<|im_start|>assistant\n<think>\n\n</think>\n\n", reply["content"] + END
 
 
 def load_pairs(path: Path) -> list[tuple[str, str]]:
     if not path.exists():
         raise SystemExit(f"{path} not found. Build the dataset first: python -m training.build")
     rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
-    return [p for r in rows for p in render(r["messages"])]
+    return [render(r["messages"]) for r in rows]
 
 
 def encode(tokenizer, pairs: list[tuple[str, str]], max_length: int) -> list[dict]:
@@ -126,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--grad-accum", type=int, default=4)
-    ap.add_argument("--max-length", type=int, default=2048)
+    ap.add_argument("--max-length", type=int, default=3072)
     ap.add_argument("--max-steps", type=int, default=-1, help="stop early; used as a smoke test")
     ap.add_argument("--seed", type=int, default=3407)
     ap.add_argument("--resume", action="store_true", help="continue from the last checkpoint")
@@ -150,7 +146,11 @@ def main(argv: list[str] | None = None) -> int:
         model, r=args.rank, lora_alpha=args.rank, lora_dropout=0, bias="none",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
         use_gradient_checkpointing="unsloth", random_state=args.seed)
-    fit(model, tokenizer, encode(tokenizer, train, args.max_length),
+    rows = encode(tokenizer, train, args.max_length)
+    print(f"longest example: {max(len(r['input_ids']) for r in rows)} tokens")
+    if args.max_steps > 0:      # the smoke test must show the worst case for VRAM
+        rows = sorted(rows, key=lambda r: -len(r["input_ids"]))[:args.max_steps * args.grad_accum]
+    fit(model, tokenizer, rows,
         encode(tokenizer, val, args.max_length), args)
     return 0
 

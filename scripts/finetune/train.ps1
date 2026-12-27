@@ -5,7 +5,7 @@
 param(
     [string]$WorkDir = (Join-Path $PSScriptRoot "..\..\finetune-work"),
     [double]$Epochs = 3,
-    [int]$MaxLength = 2048,     # longer examples are skipped
+    [int]$MaxLength = 3072,     # longer examples are skipped
     [switch]$Smoke,
     [switch]$Resume
 )
