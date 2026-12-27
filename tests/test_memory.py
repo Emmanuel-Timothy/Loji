@@ -32,7 +32,23 @@ def test_only_what_was_said_is_saved():
     assert "said" in check("I don't like coffee", "I don't like coffee", "Timothy likes coffee.")
     assert "said" in check("aku nggak suka durian", "aku nggak suka durian", "Timothy suka durian.")
     assert check("我最喜欢蓝色", "我最喜欢蓝色", "Timothy最喜欢蓝色。") == "Timothy最喜欢蓝色。"
+    assert check("ugh I can't stand coffee, it's dirt", "can't stand coffee", "Timothy dislikes coffee.") == \
+        'Timothy said: "ugh I can\'t stand coffee, it\'s dirt"'
     assert "said" in check("我喜欢蓝色", "我喜欢蓝色", "Timothy喜欢蓝色和红色的汽车。")
+
+
+def test_text_to_work_on_is_not_about_him():
+    for message, quote in (("translate this to Indonesian: my father is a doctor", "my father is a doctor"),
+                           ("write an email saying: I will move to Canada", "I will move to Canada"),
+                           ("open notepad and type I love pizza", "I love pizza"), ("翻译一下：我有两个孩子", "我有两个孩子")):
+        assert check(message, quote, "Timothy " + quote) is None, message
+    assert check("help me write this, my father is a doctor", "my father is a doctor", "Timothy's father is a doctor.")
+
+
+def test_asked_to_remember():
+    for message in ("can you remember that my favourite colour is red?", "remember: my favourite colour is red?"):
+        assert check(message, "my favourite colour is red?", "Timothy's favourite colour is red.") == "Timothy's favourite colour is red."
+    assert check("is my favourite colour red?", "my favourite colour red?", "Timothy's favourite colour is red.") is None
 
 
 def test_short_answers_keep_their_question():

@@ -33,6 +33,8 @@ LEARN_PROMPT = """You look after the long-term memory of {name}, the AI companio
 
 Worth saving: family, friends and pets, where {user} lives, school and work, birthday, favourite things, likes and dislikes, hobbies, allergies, goals, projects, habits, and important plans such as an exam or a trip.
 
+A message can mix a fact with a question, a request or a complaint: then save the fact. When {user} asks {name} to remember something about {user}, always save it.
+
 Most messages have nothing worth saving. Then answer {{"facts": []}}. Never save:
 - questions, requests and commands ("open Spotify", "search the weather", "teach me Chinese")
 - what {user} feels, does, eats or watches just now ("I'm tired", "I'm hungry", "I'm back")
@@ -53,6 +55,7 @@ Examples (not about {user}):
 "can you check if my wifi is slow?" -> {{"facts": []}}
 "type I love my cat in notepad" -> {{"facts": []}}
 "btw my sister Dewi just started college in Bandung, anyway what's 5+5" -> {{"facts": [{{"quote": "my sister Dewi just started college in Bandung", "fact": "{user}'s sister Dewi goes to college in Bandung.", "replaces": 0}}]}}
+"help me fix this css please, I'm making a website for my mom's bakery" -> {{"facts": [{{"quote": "I'm making a website for my mom's bakery", "fact": "{user} is making a website for {user}'s mom's bakery.", "replaces": 0}}]}}
 "aku nggak suka durian" -> {{"facts": [{{"quote": "aku nggak suka durian", "fact": "{user} nggak suka durian.", "replaces": 0}}]}}
 "我下周五有面试" -> {{"facts": [{{"quote": "我下周五有面试", "fact": "{user}下周五有面试。", "replaces": 0}}]}}"""
 
@@ -70,7 +73,7 @@ LEARN_SCHEMA = {
         "properties": {"quote": {"type": "string"}, "fact": {"type": "string"}, "replaces": {"type": "integer"}}}}},
 }
 
-FORGET_PROMPT = """{user} may be asking {name}, an AI companion, to forget something she has saved. Which saved facts does {user} want deleted? Choose only facts that the newest message clearly means. "Forget it" and "forget that" often just mean "never mind": then choose none. If you are not sure, choose none.
+FORGET_PROMPT = """{user} may be asking {name}, an AI companion, to forget something she has saved. Which saved facts does {user} want deleted? Choose only facts that the newest message clearly means. "Forget it" and "forget that" often just mean "never mind": then choose none. If you are not sure, choose none. The message may be in another language than the facts: "adikku" or "我弟弟" can mean the fact about a brother or sister, "lupain" means "forget".
 Answer with the numbers: {{"delete": [3]}}, or {{"delete": []}} for none."""
 
 FORGET_MESSAGE = """Saved facts:
@@ -102,6 +105,13 @@ _FORGET = re.compile(r"\b(?:(?<!i )(?<!always )forget|erase|delete|remove|stop r
                      re.IGNORECASE)
 _REMEMBER = re.compile(r"\b(?:don['’]?t|do not|never|won['’]?t|can['’]?t|jangan|jgn|gak bisa|nggak bisa) (?:\w+ )?(?:forget|lupa\w*)\b|别忘|不要忘|不会忘|忘不了",
                        re.IGNORECASE)
+# "Can you remember that my favourite colour is red?" is a request, not a question
+_KEEP = re.compile(r"\b(?:(?:can|could|will|would) you|please|pls|also|to) remember\b|^\W*(?:\w+,? )?remember\b|\bremember (?:that|this)\b|"
+                   r"\b(?:tolong|coba|bisa|kamu harus) (?:di)?(?:ingat|inget)\w*|\b(?:ingat|inget) (?:ya|kalau|kalo|bahwa)\b|记住|(?<!还)记得", re.IGNORECASE)
+# What follows is text to work on, not something about the user
+_DICTATED = re.compile(r"\b(?:translate|terjemah\w*|artikan)\b[^.!?。！？\n]*$|翻译[^。！？\n]*$|"
+                       r"\b(?:type|write|say|send|post|text|tell \w+|poem|lyrics|story|sentence|ketik\w*|tulis\w*|kirim\w*|bilang|puisi)\b[^.!?\n]{0,40}[:\"“']\s*$|"
+                       r"\b(?:type|ketik\w*)\s*$|(?:写|输入|发送)[^。！？\n]{0,20}[:：“\"]\s*$", re.IGNORECASE)
 _MEMORY = re.compile(r"\b(?:memor(?:y|ies)|remember\w*|forget|facts?|about me|told you|i said|ingat\w*|ingatan|memori|lupa\w*|tentang aku|bilang)\b|忘|记",
                      re.IGNORECASE)
 _ALL = re.compile(r"\b(?:all|everything|semua\w*)\b|全部|所有|一切", re.IGNORECASE)
@@ -160,16 +170,26 @@ def check(item: dict, message: str, before: str, name: str, user: str) -> str | 
     if len(plain(quote)) < 2 or f" {plain(quote)} " not in f" {plain(message)} " and not (
             re.search(r"[\u4e00-\u9fff]", quote) and plain(quote).replace(" ", "") in plain(message).replace(" ", "")):
         return None     # not what was said
-    if _SECRET.search(quote) or _SECRET.search(fact) or is_question(quote) or is_upset([quote]):
+    if _SECRET.search(quote) or _SECRET.search(fact) or is_upset([quote]):
+        return None
+    if is_question(quote):
+        if not _KEEP.search(message):
+            return None
+        quote = quote.rstrip("?？ ")
+    at = one_line(message, MAX_MESSAGE).casefold().find(quote.casefold())
+    if at > 0 and _DICTATED.search(one_line(message, MAX_MESSAGE)[:at]):
         return None
     # A short answer ("nasi goreng") only means something together with the question
     asked = next((s for s in reversed(re.findall(r"[^.!?。！？\n]+[?？]", before))), "").strip()
-    if (fact and plain(fact).startswith(plain(user)) and not says_more(fact, f"{quote} {asked}", user)
+    if (fact and plain(fact).startswith(plain(user)) and not says_more(fact, f"{message} {asked}", user)
             and bool(_NEGATIVE.search(quote)) == bool(_NEGATIVE.search(fact))):
         return fact
     if _ABOUT_ME.search(quote):
         return f'{user} said: "{quote}"'
-    return f'{name} asked "{one_line(asked, 100)}" and {user} said: "{quote}"' if asked else None
+    if not asked:       # "can't stand coffee": take the sentence it is in
+        whole = next((s.strip() for s in re.findall(r"[^.!?。！？\n]+", message) if plain(quote) in plain(s)), "")
+        return f'{user} said: "{one_line(whole)}"' if _ABOUT_ME.search(whole) else None
+    return f'{name} asked "{one_line(asked, 100)}" and {user} said: "{quote}"'
 
 
 def parts(text: str, user: str) -> set[str]:

@@ -44,7 +44,25 @@ CASES = [
     ("So what's your favourite game?", "Hearts of Iron 4", ["hearts of iron"]),
     ("Kamu lebih suka kopi atau teh?", "teh dong", ["teh"]),
     ("", "I moved to Bandung last week", ["bandung"]),
+    ("", "can you remember that my favourite colour is red?", ["red"]),
+    ("", "remember this: my locker is on the 3rd floor", ["locker", "3"]),
+    ("", "tolong inget ya, aku alergi kacang", ["kacang"]),
+    ("", "what's a good gift for my girlfriend Sarah? she likes plants", ["sarah"]),
+    ("", "I play badminton every Saturday, any tips for smashes?", ["badminton"]),
+    ("", "honestly I don't really like horror movies", ["horror"]),
+    ("", "cariin tempat makan dong, aku vegetarian", ["vegetarian"]),
+    ("", "帮我做个计划，我六月要去日本旅行", ["日本"]),
+    ("", "I want to become a security analyst one day", ["security analyst"]),
     # nothing to save
+    ("", "write an email to my boss saying: I will move to Canada", None),
+    ("", "terjemahin ke Inggris: ibu saya seorang guru", None),
+    ("", "翻译一下：我有两个孩子", None),
+    ("", "do you remember what I told you yesterday?", None),
+    ("", "I just had lunch", None),
+    ("", "aku lagi nonton film", None),
+    ("", "I need to restart my pc", None),
+    ("", "I hate you Loji lol", None),
+    ("", "is it normal that my laptop is hot?", None),
     ("", "I'm so tired today", None),
     ("", "I'm hungry", None),
     ("", "I'm back, did you miss me?", None),
@@ -76,6 +94,8 @@ CASES = [
 FORGET = [
     ({"a": "Timothy likes durian.", "b": "Timothy's brother is Kevin."}, "forget that I like durian", {"b"}),
     ({"a": "Timothy likes durian.", "b": "Timothy's brother is Kevin."}, "lupain soal adikku ya", {"a"}),
+    ({"a": "Timothy tinggal di Tangerang.", "b": "Timothy hates coffee."}, "please forget where I live", {"b"}),
+    ({"a": "Timothy tinggal di Tangerang.", "b": "Timothy hates coffee."}, "lupain aja deh, ga penting", {"a", "b"}),
     ({"a": "Timothy likes durian.", "b": "Timothy's brother is Kevin."}, "forget it, let's play something", {"a", "b"}),
     ({"a": "Timothy likes durian.", "b": "Timothy's brother is Kevin."}, "forget about my dog", {"a", "b"}),
     ({"a": "Timothy likes durian.", "b": "Timothy's brother is Kevin."}, "delete everything you remember about me", set()),
@@ -159,10 +179,10 @@ def talk(tools: bool) -> None:
                 r = core.post("/chat", json={"message": prompt, "session_id": "talk", "use_tools": tools})
                 r.raise_for_status()
                 print(f"> {prompt}\n[{r.json()['emotion']}] {r.json()['reply']}  ({time.monotonic() - start:.1f}s)\n", flush=True)
-            end = time.monotonic() + 120
+            end = time.monotonic() + 60
             while store.waiting_to_learn() and time.monotonic() < end:
                 time.sleep(1)
-            print("Saved in the end:")
+            print("Saved in the end:" if not store.waiting_to_learn() else "STILL WAITING. Saved so far:")
             for f in store.list_facts():
                 print(f"  {f['id']}. {f['fact']} [{f['source']}]")
 
