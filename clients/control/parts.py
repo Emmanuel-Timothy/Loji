@@ -25,6 +25,8 @@ from dotenv import dotenv_values
 
 from loji.config import Config, load_config
 from loji.switches import read_tools_switch, write_tools_switch
+from loji.voice import read_voice_switch, write_voice_switch
+from loji.voice.models import all_installed
 
 ROOT = Path(__file__).resolve().parents[2]
 # Taken before load_config() copies .env into os.environ. Children read .env
@@ -101,6 +103,16 @@ class Parts:
 
     def set_tools(self, on: bool) -> None:
         write_tools_switch(self.cfg.db_path, on)
+
+    # -- the voice switch (shared with the chat window) --------------------------
+    def voice_on(self) -> bool:
+        return read_voice_switch(self.cfg.voice_switch)
+
+    def set_voice(self, on: bool) -> None:
+        write_voice_switch(self.cfg.voice_switch, on)
+
+    def voice_installed(self) -> bool:
+        return all_installed(self.cfg.voice_dir)
 
     # -- looking ---------------------------------------------------------------
     def log_path(self, key: str) -> Path:

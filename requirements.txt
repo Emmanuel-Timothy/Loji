@@ -9,4 +9,8 @@ mcp>=1.2
 pillow>=10.1
 pypdfium2>=4.30
 openpyxl>=3.1
+numpy>=1.26
+sherpa-onnx>=2.0.4
+soundfile>=0.13
+sounddevice>=0.5
 comtypes>=1.4; sys_platform == "win32"

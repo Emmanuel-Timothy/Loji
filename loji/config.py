@@ -33,6 +33,21 @@ class Config:
     vision_model: str = "qwen3-vl:4b-instruct"
     vision_max_scans: int = 4
     attachment_tokens: int = 6000
+    voice_speaker: int = 0
+    voice_speed: float = 1.05
+    voice_chinese_speed: float = 0.9
+    voice_threads: int = 4
+    voice_pitch: float = 1.0
+    voice_chinese_pitch: float = 1.0
+
+    @property
+    def voice_dir(self) -> Path:
+        """Speech models (downloaded once, git-ignored)."""
+        return self.db_path.parent / "voice"
+
+    @property
+    def voice_switch(self) -> Path:
+        return self.db_path.parent / "voice.json"
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -41,7 +56,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     if not cfg_path.is_absolute():
         cfg_path = ROOT / cfg_path
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    m, s, mem, p, a = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent"))
+    m, s, mem, p, a, v = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent", "voice"))
     att = raw.get("attachments", {}) or {}
     db_path = Path(mem.get("db_path", "data/loji.db"))
     if not db_path.is_absolute():
@@ -67,4 +82,10 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         vision_model=str(att.get("vision_model") or ""),
         vision_max_scans=int(att.get("max_scanned_pages", 4)),
         attachment_tokens=int(att.get("max_tokens", 6000)),
+        voice_speaker=int(v.get("speaker", 0)),
+        voice_speed=float(v.get("speed", 1.05)),
+        voice_chinese_speed=float(v.get("chinese_speed", 0.9)),
+        voice_threads=int(v.get("threads", 4)),
+        voice_pitch=float(v.get("pitch", 1.0)),
+        voice_chinese_pitch=float(v.get("chinese_pitch", 1.0)),
     )
