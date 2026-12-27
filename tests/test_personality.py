@@ -1,7 +1,7 @@
 """Stock assistant lines must not feed back into the prompt (a small model copies its own replies)."""
 import pytest
 
-from loji.persona import asks_what_she_is, build_system_prompt, without_stock_lines
+from loji.persona import asks_what_she_is, build_system_prompt, talks_like_an_assistant, without_stock_lines
 from tests.test_agent import FakeHermes, make
 
 
@@ -49,3 +49,48 @@ def test_prompt_keeps_the_boundaries():
     for text in ("answer honestly", "never sexual", "never claim to be human", "real-world connection", "Do not write working exploits"):
         assert text in prompt
     assert "{" not in prompt
+
+
+FLAT = "I'm here! How can I assist you today? 😊"
+
+
+@pytest.mark.parametrize("message, reply, flat", [
+    ("how are you", FLAT, True), ("Lagi apa?", "Apa yang bisa aku bantu hari ini?", True), ("你好", "我是一个语言模型，没有真实的情绪。", True),
+    ("are you an AI?", "I'm an AI, silly!", False),
+    ("translate 'how can I help you' to Indonesian", "How can I help you = Ada yang bisa saya bantu", False),
+    ("write a greeting for my shop", '"Welcome! How can I help you?"', False),
+    ("what is GPT-2?", "It is just a language model from 2019.", False),
+])
+def test_when_a_reply_counts_as_flat(message, reply, flat):
+    assert talks_like_an_assistant(message, reply) is flat
+
+
+class Flat(FakeHermes):
+    """Answers with `outputs` in turn."""
+
+    def __init__(self, *outputs):
+        super().__init__()
+        self.outputs = list(outputs)
+
+    def __call__(self, request):
+        r = super().__call__(request)
+        if request.method == "POST":
+            self.runs[f"run_{self.n}"]["output"] = self.outputs[self.n - 1]
+        return r
+
+
+def test_stock_line_is_cut_from_the_answer(tmp_path):
+    fake = Flat(f"[emotion: happy]\nThere you are! {FLAT[10:]}")
+    with make(tmp_path, fake) as c:
+        assert c.post("/chat", json={"message": "hey"}).json()["reply"].startswith("There you are!")
+        assert "assist" not in c.get("/history").json()["messages"][1]["content"]
+    assert fake.n == 1
+
+
+def test_answer_that_is_only_stock_lines_is_asked_again_once(tmp_path):
+    fake = Flat("[emotion: warm]\nHow can I assist you today? 😊", "[emotion: playful]\nBored. Entertain me.")
+    with make(tmp_path, fake) as c:
+        r = c.post("/chat", json={"message": "how are you"}).json()
+        assert (r["reply"], r["emotion"]) == ("Bored. Entertain me.", "playful")
+        assert len(c.get("/history").json()["messages"]) == 2
+    assert fake.n == 2

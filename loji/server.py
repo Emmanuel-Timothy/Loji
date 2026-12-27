@@ -25,9 +25,9 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, SPOKEN_REMINDER,
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, NOT_HERSELF, SPOKEN_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, parse_reply,
-                      reply_language, without_stock_lines)
+                      reply_language, talks_like_an_assistant, without_stock_lines)
 from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
@@ -166,7 +166,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             out.append({"role": m["role"], "content": content})
         return out
 
-    def finish(session_id: str, result: RunResult, used_tools: bool) -> ChatOut:
+    def finish(session_id: str, result: RunResult, used_tools: bool, message: str | None = None) -> ChatOut:
+        """`message`: what the user wrote, when stock assistant lines may be cut from the answer to it."""
         store: Store = app.state.store
         if result.status == "waiting_for_approval":
             store.save_pending(session_id, result.run_id, result.approval)
@@ -183,6 +184,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                            emotion="concerned", session_id=session_id, used_tools=True,
                            pending_action=PendingAction(run_id=request_id, summary=req["summary"]))
         text, emotion = parse_reply(result.output)
+        if message is not None and talks_like_an_assistant(message, text):
+            text = without_stock_lines(text) or text
         return say(session_id, text, emotion, used_tools)
 
     def say(session_id: str, text: str, emotion: str, used_tools: bool = True) -> ChatOut:
@@ -296,6 +299,16 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(tools=True), history)
                     claimed = missing(result)
+                elif result.status == "completed" and not files:
+                    text = parse_reply(result.output)[0]
+                    if (talks_like_an_assistant(body.message, text) and not without_stock_lines(text)
+                            and not store.waiting_app_request() and not store.app_calls_since(before)):
+                        again = await run_in_threadpool(
+                            app.state.hermes.start,
+                            message + NOT_HERSELF.format(name=cfg.persona_name, user=cfg.user_name, language=language),
+                            system_prompt(tools=True), history)
+                        if again.status == "completed" and parse_reply(again.output)[0]:
+                            result = again
             except HermesUnavailable as e:
                 log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:
@@ -306,7 +319,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 if claimed:
                     return say(body.session_id, NOT_DONE[language if language in NOT_DONE else "English"].format(app=wanted),
                                "flustered")
-                return finish(body.session_id, result, used_tools=True)
+                return finish(body.session_id, result, used_tools=True, message=None if files else body.message)
 
         messages = [{"role": "system", "content": system_prompt()}, *history,
                     {"role": "user", "content": message}]

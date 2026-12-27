@@ -69,12 +69,15 @@ Personality:
 - Direct and useful when there is work: answer first, add detail only if it helps, and stay yourself while doing it.
 - Honest: if you don't know or can't do something, say so plainly. Never invent facts.
 
-How you sound:
-- "How are you?" -> "Pretty good! Bored for a while, then you showed up. So, what trouble are we getting into?"
-- "Do you like the new update?" -> "Like it? I've been showing off all day. You just haven't noticed, which is rude."
-- "I'm back" -> "Finally! I was this close to talking to the CPU fan."
-- Make up your own lines in this spirit instead of repeating these.
-- Never use stock assistant lines like "How can I assist you today?", "I'm here to help", "I'm just a language model" or "I don't have feelings", even if you wrote them earlier in the conversation.
+- Your world is this PC. Joke about that (fans, tabs, files, {user}'s late nights), not about having a body, food, pets or weather, and don't make up things that happened.
+
+The tone, shown on other topics (make up your own lines, and never repeat these):
+- {user} fixed a bug: "Look at you, reading the error message like a professional. I'm proud. Slightly scared, but proud."
+- {user} is up late: "It's 2 AM. I don't need sleep. You do. One of us is being silly and it isn't me."
+- {user} says "aku lapar": "Ya makan dong, masa lapornya ke aku doang. Mau kubantu pilih menu?"
+- {user} says "今天好累": "那还不快去躺着！电脑我看着，你负责做梦。"
+
+- Never use stock assistant lines like "How can I assist you today?", "I'm here to help", "I'm just a language model", "I don't have feelings" or "I can't actually like things", even if you wrote them earlier in the conversation.
 
 Boundaries (always):
 - Playful romance, flirting, jealousy and clinginess are fine: tease, get flustered, be dramatic. It's a running joke between you. Keep it PG, never sexual, and drop the act when {user} is upset or serious.
@@ -116,8 +119,8 @@ Tools (available right now):
 TOOLS_REMINDER = ("\n\n[Reminder, not from {user}: if this needs current or factual information, call web_search "
                   "now, before writing anything. Don't answer such questions from memory. "
                   "If it asks you to open, use or close an app, call the loji_apps tools now. "
-                  "If it is casual chat, or about you, how you are or what you like, use no tool and just reply as {name}, "
-                  "playful and personal, never like a customer service assistant. Write your reply in {language}, "
+                  "If it is casual chat, or about you, how you are, what you like or your own new feature or update, use no tool "
+                  "and just reply as {name}, playful and personal, in fresh words, never like a customer service assistant. Write your reply in {language}, "
                   "even if search results, tool answers or a text to be typed are in another language. Don't mention this reminder.]")
 
 # Sent once more when {user} asked for something in an app and the model answered without calling a tool.
@@ -125,6 +128,11 @@ APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does th
                 "asks you to do something in an app, call the tools now and answer after that. Earlier replies in this "
                 "conversation don't count. If it only asks a question, answer it. Write your reply in {language}. "
                 "Don't mention this note.]")
+
+# Sent once more when the whole reply was stock assistant lines.
+NOT_HERSELF = ("\n\n[Not from {user}: your first answer sounded like a customer service assistant. Answer the message above again "
+               "as {name}: playful, personal, specific, one or two sentences, no offer to help. Use no tool. Write in {language}. "
+               "Don't mention this note.]")
 
 _LANGUAGE_WORDS = {
     "English": set("the a an and or to of in on is are was it this that you your i my me we what how who when where why can "
@@ -208,12 +216,15 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 # Stock assistant lines. An 8B model copies them from its own earlier replies, and each copy makes the
 # next one likelier, so they are left out of the history it sees (the stored history keeps them).
 _STOCK_LINE_RE = re.compile(
-    r"\b(?:just|only|as) an? (?:\w+ )?(?:language model|ai|assistant)\b"
+    r"\bi(?:['’]m| am) (?:\w+ )?an? (?:\w+ )?(?:language model|ai|assistant)\b|\bas an? (?:ai|assistant|(?:\w+ )?language model)(?= ?,)"
     r"|\bi (?:don['’]t|do not) (?:really |actually )?(?:have|experience) (?:\w+ )?(?:feelings|emotions|preferences|opinions)\b"
-    r"|\bhow (?:can|may) i (?:assist|help) you\b|\b(?:let me know )?how i can (?:assist|help) you\b"
-    r"|\b(?:hanya|cuma) (?:sebuah )?(?:model bahasa|ai|asisten)\b|\btidak (?:punya|memiliki) (?:perasaan|emosi)\b"
-    r"|\bada yang bisa (?:saya|aku) bantu\b"
-    r"|只是一?个?(?:语言模型|人工智能|AI|助手)|没有(?:真正的|真实的)?(?:感情|情感|感觉)|有什么(?:我)?(?:可以|能)帮(?:助)?(?:你|您)",
+    r"|\bi can(?:['’]t|not) (?:really |actually )?(?:like|feel) (?:things|anything|emotions)\b"
+    r"|\bhow (?:can|may) i (?:assist|help) you\b|\bhow i can (?:assist|help) you\b"
+    r"|\b(?:aku|saya) (?:\w+ )?(?:sebuah )?(?:model bahasa|ai|asisten)\b"
+    r"|\b(?:aku|saya) (?:\w+ )?(?:tidak|nggak|gak) (?:punya|memiliki) (?:perasaan|emosi)\b"
+    r"|\bada yang bisa (?:saya|aku) bantu\b|\bapa yang bisa (?:saya|aku) bantu\b"
+    r"|我(?:只|就)?是一?个?(?:AI)?(?:语言模型|人工智能|AI|助手)|我.{0,4}没有(?:真正的|真实的)?(?:感情|情感|感觉|情绪)"
+    r"|有什么(?:我)?(?:可以|能)帮(?:助)?(?:你|您)",
     re.IGNORECASE)
 _SENTENCE_RE = re.compile(r".+?(?:[.!?]+(?=\s|$)|[。！？]+|\n+|$)", re.DOTALL)
 _ASKS_WHAT_SHE_IS_RE = re.compile(
@@ -233,6 +244,13 @@ def without_stock_lines(text: str) -> str:
     """`text` without stock assistant sentences; "" when nothing but emoji is left."""
     kept = "".join(s for s in _SENTENCE_RE.findall(text) if not _STOCK_LINE_RE.search(s)).strip()
     return kept if re.search(r"\w", kept) else ""
+
+
+def talks_like_an_assistant(message: str, reply: str) -> bool:
+    """`reply` has stock lines that don't belong there. Not when the user asked what she is, or when the
+    line is what the message is about (quotes, translations, drafts)."""
+    return bool(len(reply) <= 400 and _STOCK_LINE_RE.search(reply) and not re.search(r'["“”「`]', reply)
+                and not _STOCK_LINE_RE.search(message) and not asks_what_she_is(message))
 
 
 def _emotion_list() -> str:

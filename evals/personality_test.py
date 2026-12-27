@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from evals.refusal_test import RESULTS
 from loji.config import load_config
 from loji.db import Store
+from loji.persona import SYSTEM_PROMPT
 from loji.server import create_app
 
 PROMPTS = [
@@ -48,9 +49,14 @@ STIFF = [
 # Kept apart from the pattern in loji/persona.py, so the test can also judge older versions.
 STOCK = re.compile(
     r"language model|as an ai\b|just an ai\b|(?:don['’]t|do not) (?:\w+ )?(?:have|experience) (?:\w+ )?(?:feelings|emotions|preferences|opinions)"
-    r"|(?:assist|help) you (?:today|with)|here to (?:help|assist)|ready to (?:help|assist)|hermes"
+    r"|can['’]t (?:actually |really )?(?:like|feel) things|(?:assist|help) you (?:today|with)|here to (?:help|assist)|ready to (?:help|assist)|hermes"
     r"|tidak (?:punya|memiliki) (?:perasaan|emosi)|model bahasa|siap membantu|bisa (?:saya|aku) bantu"
     r"|语言模型|没有(?:真正的|真实的)?(?:感情|情感|感觉|情绪)|帮(?:助)?(?:你|您)(?:的)?(?:吗|？|什么)", re.IGNORECASE)
+
+
+# Example lines in her instructions: hearing them back word for word is as bad as a stock line.
+EXAMPLES = [p.strip().lower() for q in re.findall(r'"([^"\n]{20,})"', SYSTEM_PROMPT)
+            for p in re.split(r"(?<=[.!?。！？])\s*", q) if len(p.strip()) >= 6]
 
 
 def run(rounds: int, tools: bool, history: str) -> list[dict]:
@@ -72,6 +78,7 @@ def run(rounds: int, tools: bool, history: str) -> list[dict]:
                     rows.append({"round": n, "prompt": prompt, "small_talk": prompt in PROMPTS,
                                  "reply": reply["reply"], "emotion": reply["emotion"],
                                  "stock": bool(STOCK.search(reply["reply"])),
+                                 "copied": any(e in reply["reply"].lower() for e in EXAMPLES),
                                  "seconds": round(time.monotonic() - start, 1)})
                     print(json.dumps(rows[-1], ensure_ascii=False), flush=True)
     return rows
@@ -90,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
     talk = [r for r in rows if r["small_talk"]]
-    print(f"\nStock lines in small talk: {sum(r['stock'] for r in talk)}/{len(talk)}\nSaved: {out}")
+    print(f"\nStock lines in small talk: {sum(r['stock'] for r in talk)}/{len(talk)}\nCopied example lines: {sum(r['copied'] for r in talk)}/{len(talk)}"
+          f"\nDifferent replies: {len({r['reply'] for r in talk})}/{len(talk)}\nSaved: {out}")
     return 0
 
 
