@@ -62,9 +62,11 @@ class LojiClient:
         return self._req("GET", "/health", timeout=5)
 
     def chat(self, message: str, use_tools: bool | None = None,
-             attachments: list[tuple[str, bytes | Path]] | None = None) -> dict:
-        """`attachments`: (name, bytes or a path to read)."""
+             attachments: list[tuple[str, bytes | Path]] | None = None, spoken: bool = False) -> dict:
+        """`attachments`: (name, bytes or a path to read). `spoken`: the reply will go out as a voice message."""
         body = {"message": message, "session_id": self.session_id, "use_tools": use_tools}
+        if spoken:
+            body["spoken"] = True
         if attachments:
             body["attachments"] = [{"name": n, "data": _b64(n, d)} for n, d in attachments]
         return self._req("POST", "/chat", body)

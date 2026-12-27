@@ -169,6 +169,29 @@ def test_long_recordings_are_cut_in_a_pause():
     assert 25 * rate <= len(got[0]) <= 25 * rate + 300
 
 
+def test_stage_directions_are_not_spoken():
+    said = lambda t: " ".join(s for s, _ in pieces(t))
+    assert said("晚安！🌙 （用温柔的语气说） 祝你做个好梦。") == "晚安！ 祝你做个好梦。"
+    assert "berbicara" not in said("Selamat malam! (berbicara dengan pelan dan jelas) Tidur nyenyak ya.")
+    assert "Nǐ" not in said('"你好，再见。" (Nǐ hǎo, zàijiàn.) It means hello, goodbye.')
+    assert said("Selamat malam! Voice note sent. Tidur nyenyak ya.") == "Selamat malam! Tidur nyenyak ya."
+    assert said("晚安，祝你做个好梦🌙 语音已发送，需要更多练习可以告诉我哦！").startswith("晚安")
+    assert said("Voice note sent!") == "Voice note sent!"        # never silent
+    assert "(about 5 km)" in said("It's far (about 5 km) from here.")
+
+
+def test_a_lesson_is_said_in_two_languages():
+    from loji.phrases import MANDARIN, mandarin_lesson
+    lesson = mandarin_lesson("Using your voice Give me audio practice Chinese", "English")
+    assert len(lesson.splitlines()) == 5 and all(ln.endswith(")") for ln in lesson.splitlines())
+    assert mandarin_lesson("Kasih aku latihan bahasa Mandarin", "Indonesian")
+    for other in ("teach me to cook Chinese food", "hello", "practice English with me", "你好"):
+        assert mandarin_lesson(other, "English") == ""
+    for zh, _, en, idn in MANDARIN:
+        assert [lang for _, lang in by_script(f"{zh} ({en})")][-1] == "en", en
+        assert [lang for _, lang in by_script(f"{zh} ({idn})")][-1] == "id", idn
+
+
 def test_higher_pitch_keeps_the_length(tmp_path):
     """A stand-in voice hums at 200 Hz and really speaks slower when told to."""
     pytest.importorskip("sherpa_onnx")

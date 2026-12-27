@@ -25,9 +25,10 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, TOOLS_REMINDER,
-                      asks_what_she_is, attachments_reminder, build_system_prompt, parse_reply, reply_language,
-                      without_stock_lines)
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, SPOKEN_REMINDER,
+                      TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, parse_reply,
+                      reply_language, without_stock_lines)
+from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -55,6 +56,7 @@ class ChatIn(BaseModel):
     attachments: list[FileIn] = []
     session_id: str = Field(default="default", min_length=1, max_length=100)
     use_tools: bool | None = None   # None = the switch, else config agent.enabled
+    spoken: bool = False            # the client will send the reply as a voice message
 
     @model_validator(mode="after")
     def something_to_answer(self):
@@ -129,7 +131,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
     def system_prompt(tools: bool = False) -> str:
         facts = [f["fact"] for f in app.state.store.list_facts()]
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
-                                   f"{_dt.date.today():%A, %d %B %Y}" if tools else None)
+                                   f"{_dt.date.today():%A, %d %B %Y}" if tools else None,
+                                   voice=all_installed(cfg.voice_dir))
 
     def with_files(message: str, files: list[dict], question: str, budget: int) -> tuple[str, int]:
         text, used = render(files, question, budget)
@@ -255,6 +258,12 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
             message += attachments_reminder(body.message, cfg.user_name)
             budget = max(0, budget - used)
+        language = reply_language(body.message, cfg.user_name)
+        if body.spoken and all_installed(cfg.voice_dir):
+            message += SPOKEN_REMINDER.format(user=cfg.user_name, language=language)
+        phrases = "" if files else mandarin_lesson(body.message, language)
+        if phrases:
+            message += LESSON_REMINDER.format(user=cfg.user_name, phrases=phrases, language=language)
         history = history_for_model(body.session_id, body.message, budget)
 
         def store_user_message() -> None:
@@ -266,7 +275,6 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
-            language = reply_language(body.message, cfg.user_name)
             wanted = None if is_question(body.message) else asks_for_app(
                 body.message, app.state.apps.path if app.state.apps else APPS_FILE)
             before = store.last_app_call()
