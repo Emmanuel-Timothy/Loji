@@ -434,3 +434,8 @@ def test_reply_language():
                     ("use Calculator to work out 12 + 7", "English"), ("weather in Jakarta?", "English")]:
         assert reply_language(m, "Timothy") == lang, m
     assert "Timothy's message" in reply_language("Spotify", "Timothy")
+
+
+def test_a_file_without_words_keeps_the_language_of_the_conversation():
+    from loji.persona import reply_language
+    assert "have been speaking" in reply_language("  ", "Timothy")

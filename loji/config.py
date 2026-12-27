@@ -30,6 +30,9 @@ class Config:
     hermes_api_key: str = ""
     agent_timeout_seconds: float = 300
     agent_poll_seconds: float = 1.0
+    vision_model: str = "qwen3-vl:4b-instruct"
+    vision_max_scans: int = 4
+    attachment_tokens: int = 6000
     voice_speaker: int = 0
     voice_speed: float = 1.05
     voice_chinese_speed: float = 0.9
@@ -54,6 +57,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         cfg_path = ROOT / cfg_path
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
     m, s, mem, p, a, v = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent", "voice"))
+    att = raw.get("attachments", {}) or {}
     db_path = Path(mem.get("db_path", "data/loji.db"))
     if not db_path.is_absolute():
         db_path = ROOT / db_path
@@ -75,6 +79,9 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         hermes_api_key=os.getenv("HERMES_API_KEY", ""),
         agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
         agent_poll_seconds=float(a.get("poll_seconds", 1.0)),
+        vision_model=str(att.get("vision_model") or ""),
+        vision_max_scans=int(att.get("max_scanned_pages", 4)),
+        attachment_tokens=int(att.get("max_tokens", 6000)),
         voice_speaker=int(v.get("speaker", 0)),
         voice_speed=float(v.get("speed", 1.05)),
         voice_chinese_speed=float(v.get("chinese_speed", 0.9)),
