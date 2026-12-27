@@ -34,7 +34,8 @@ def clean(text: str) -> str:
     """Drop what sounds silly out loud: code, links, markdown, emoji."""
     text = re.sub(r"```.*?(```|\Z)", "\n", text, flags=re.S)
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"(https?://|www\.)\S+", " ", text)
+    text = re.sub(r"(🔎 [^\n]*)(?:\n[^\n]+)+", r"\1", text)      # a check's report (loji/safety.py): only its verdict
+    text = re.sub(r"(h(?:tt|xx)ps?://|www\.)\S+", " ", text)
     text = re.sub(r"^[ \t]*(#{1,6}|>|[-*+•]|\d+[.)])\s+", "", text, flags=re.M)
     text = re.sub(r"^[ \t]*([-*_=][ \t]*){3,}$", "", text, flags=re.M)
     text = re.sub(r"[*`~|]+|(?<!\w)_+|_+(?!\w)", "", text)

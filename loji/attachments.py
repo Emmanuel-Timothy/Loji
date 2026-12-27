@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Callable
 
+from .safety import DANGER, Report, add_text
+
 MAX_FILES = 10
 MAX_BYTES = 20 * 1024 * 1024        # per file; also Telegram's download limit for bots
 MAX_TOTAL_BYTES = 40 * 1024 * 1024
@@ -54,6 +56,7 @@ class Attachment:
     kind: str        # image | document
     text: str
     note: str = ""   # what is missing, told to the model
+    check: Report | None = None   # what the safety check found
 
 
 @dataclass
@@ -63,11 +66,13 @@ class _Parsed:
     text: str
     pictures: list[tuple[str, bytes]]   # (label, jpeg) for the vision model
     note: str = ""
+    check: Report | None = None
+    readable: bool = True      # `text` is the file's own text
 
 
 def clean_name(name: str) -> str:
     name = PurePath(name.replace("\\", "/")).name
-    return re.sub(r'[\x00-\x1f<>"]', "", name).strip()[-120:] or "file"
+    return re.sub(r'[\x00-\x1f<>"\u202a-\u202e\u2066-\u2069]', "", name).strip()[-120:] or "file"
 
 
 def decode(name: str, data_b64: str) -> bytes:
@@ -258,14 +263,32 @@ def parse(name: str, data: bytes, max_scans: int = 4) -> _Parsed:
     return _Parsed(name, "document", text, scans, note)
 
 
-def read_all(files: list[tuple[str, str]], question: str, look: Look, max_scans: int = 4) -> list[Attachment]:
-    """[(name, base64)] -> what the main model gets. Raises AttachmentError with a readable reason."""
+def _parse_checked(name: str, data: bytes, max_scans: int, check: Callable[[str, bytes], Report], asked: bool) -> _Parsed:
+    """A file she can't read still gets its safety check, when that was the question or it looks dangerous."""
+    report = check(name, data)
+    if report.known_malware:     # never fed to the PDF and picture readers
+        return _Parsed(clean_name(name), "document", "(not read: the antivirus says this is malware)", [], "", report, False)
+    try:
+        parsed = parse(name, data, max_scans)
+    except AttachmentError as e:
+        if not asked and report.level < DANGER:
+            raise
+        parsed = _Parsed(clean_name(name), "document", f"(its text can't be read. {e})", [], readable=False)
+    parsed.check = report
+    return parsed
+
+
+def read_all(files: list[tuple[str, str]], question: str, look: Look, max_scans: int = 4,
+             check: Callable[[str, bytes], Report] | None = None, asked_if_safe: bool = False) -> list[Attachment]:
+    """[(name, base64)] -> what the main model gets. Raises AttachmentError with a readable reason.
+    `check`: also run this safety check on each file."""
     if len(files) > MAX_FILES:
         raise AttachmentError(f"That's too many files at once. The limit is {MAX_FILES}.")
     if sum(len(d) for _, d in files) * 3 // 4 > MAX_TOTAL_BYTES:
         raise AttachmentError(f"Those files are too big together. The limit is {MAX_TOTAL_BYTES // 2**20} MB.")
     # Parse everything first: a broken file should fail before the slow vision step.
-    parsed = [parse(n, decode(clean_name(n), d), max_scans) for n, d in files]
+    parsed = [_parse_checked(n, decode(clean_name(n), d), max_scans, check, asked_if_safe) if check else
+              parse(n, decode(clean_name(n), d), max_scans) for n, d in files]
     left = sum(len(p.pictures) for p in parsed)
     asked = f"The user asks: {question.strip()[:500]}\nCover what is needed to answer that first.\n" if question.strip() else ""
     out = []
@@ -276,7 +299,10 @@ def read_all(files: list[tuple[str, str]], question: str, look: Look, max_scans:
             prompt = IMAGE_PROMPT.format(question=asked) if p.kind == "image" else PAGE_PROMPT
             seen = look(jpeg, prompt, left == 0)
             texts.append(f"[{label}, scanned]\n{seen}" if label else seen)
-        out.append(Attachment(p.name, p.kind, "\n\n".join(texts), p.note))
+        text = "\n\n".join(texts)
+        if p.check and not p.check.known_malware and p.readable:
+            add_text(p.check, text, picture=p.kind == "image")
+        out.append(Attachment(p.name, p.kind, text, p.note, p.check))
     return out
 
 
