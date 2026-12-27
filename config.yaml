@@ -41,6 +41,7 @@ voice:
   pitch: 1.0                  # higher = smaller and cuter, e.g. 1.25
   speed: 1.05                 # higher = faster
   chinese_speed: 0.9
+  chinese_pitch: 1.0          # that voice is high already; above 1.25 it gets hard to understand
   threads: 4                  # CPU threads
 
 persona:

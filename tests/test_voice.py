@@ -192,13 +192,21 @@ def test_the_main_voice_says_english_words_in_chinese(tmp_path):
     def voice(name, rate, n):
         def generate(text, cfg):
             said.append((name, text))
-            return SimpleNamespace(samples=np.full(n, 0.3), sample_rate=rate)
+            return SimpleNamespace(samples=np.full(n, 0.1 if name == "main" else 0.3), sample_rate=rate)
         return SimpleNamespace(num_speakers=n, generate=generate)
-    eng = VoiceEngine(tmp_path, pitch=1.0)
+    eng = VoiceEngine(tmp_path)
     eng._models.update(main=voice("main", 44100, 44100), chinese=voice("chinese", 16000, 16000))
     x, rate = eng.say("我在用 Python 写代码。", "zh")
     assert said == [("chinese", "我在用"), ("main", "Python"), ("chinese", "写代码。")]
     assert rate == 44100 and len(x) == pytest.approx(3 * 44100, abs=5)
+    assert x[66150] == pytest.approx(0.3, abs=0.03)     # the quieter voice is raised to match
+
+    eng.pitch = 1.25                                    # her cute pitch leaves the Chinese voice alone
+    slow = []
+    eng._models["chinese"].generate = lambda t, cfg: slow.append(cfg.speed) or SimpleNamespace(
+        samples=np.full(16000, 0.3), sample_rate=16000)
+    eng.say("你好。", "zh")
+    assert slow == [pytest.approx(0.9)]
 
 
 def test_sherpa_accepts_our_settings(tmp_path):

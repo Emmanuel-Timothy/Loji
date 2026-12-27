@@ -25,10 +25,10 @@ def _libs():
 
 class VoiceEngine:
     def __init__(self, base: Path, speaker: int = 0, speed: float = 1.05, chinese_speed: float = 0.9,
-                 threads: int = 4, pitch: float = 1.0):
+                 threads: int = 4, pitch: float = 1.0, chinese_pitch: float = 1.0):
         self.base, self.speaker = Path(base), speaker
         self.speed, self.chinese_speed, self.threads = speed, chinese_speed, threads
-        self.pitch = min(max(pitch, 0.7), 1.8)
+        self.pitch, self.chinese_pitch = (min(max(p, 0.7), 1.8) for p in (pitch, chinese_pitch))
         self._models: dict = {}
         self._locks = {k: threading.Lock() for k in ("main", "chinese", "listen")}
 
@@ -87,7 +87,9 @@ class VoiceEngine:
         if len(parts) > 1:                      # the Chinese voice skips English words: the main voice says those
             clips = [self.say(t, part_lang, speaker, pitch) for t, part_lang in parts]
             rate = max(r for _, r in clips)
-            return np.concatenate([resample(trim(x), r, rate) for x, r in clips]), rate
+            clips = [resample(trim(x), r, rate) for x, r in clips]
+            level = max(loudness(x) for x in clips)
+            return np.clip(np.concatenate([x * (level / loudness(x)) for x in clips]), -1, 1), rate
         if parts:
             lang = parts[0][1]
         key = "chinese" if lang == "zh" else "main"
@@ -99,7 +101,7 @@ class VoiceEngine:
             cfg.sid = self.speaker if speaker is None else speaker
             cfg.num_steps = 8
             cfg.extra["lang"] = lang
-        pitch = pitch or self.pitch
+        pitch = pitch or (self.chinese_pitch if key == "chinese" else self.pitch)
         cfg.speed /= pitch
         with self._locks[key]:
             tts = self._get(key)
@@ -174,6 +176,11 @@ def trim(x, keep: int = 1500):
     import numpy as np
     loud = np.flatnonzero(np.abs(x) > 0.01)
     return x[max(0, loud[0] - keep):loud[-1] + keep] if len(loud) else x
+
+
+def loudness(x) -> float:
+    import numpy as np
+    return max(float(np.sqrt(np.mean(np.square(x)))), 0.01)
 
 
 def resample(x, src: int, dst: int):
