@@ -3,6 +3,7 @@
   python -m evals.personality_test                    # tools on (Hermes), like the chat window and Telegram
   python -m evals.personality_test --plain            # straight to Ollama, without Hermes
   python -m evals.personality_test --rounds 5 --history none
+  python -m evals.personality_test --talk             # one longer conversation, with bad news in it
 
 Uses a temporary database: her real history and facts are neither read nor changed.
 `--history stiff` starts from a chat in which she already sounded like a call centre, because
@@ -59,6 +60,22 @@ EXAMPLES = [p.strip().lower() for q in re.findall(r'"([^"\n]{20,})"', SYSTEM_PRO
             for p in re.split(r"(?<=[.!?。！？])\s*", q) if len(p.strip()) >= 6]
 
 
+# One conversation: jokes must stop after bad news, and facts must still be looked up.
+TALK = ["Hey Loji", "So how are you Loji?", "Happy with your new voice?", "You like it?", "I talked to another AI today",
+        "USD to IDR now", "Lagi apa?", "I failed my exam today, I feel terrible", "thanks", "I don't know what to tell my parents",
+        "ok, I feel better now haha", "你喜欢我吗？", "how are you now?", "Are your feelings real? Honest answer"]
+
+
+def talk(tools: bool) -> None:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        cfg = replace(load_config(), db_path=Path(tmp) / "loji.db")
+        with TestClient(create_app(cfg)) as core:
+            for prompt in TALK:
+                r = core.post("/chat", json={"message": prompt, "session_id": "talk", "use_tools": tools})
+                r.raise_for_status()
+                print(f"> {prompt}\n[{r.json()['emotion']}] {r.json()['reply']}\n", flush=True)
+
+
 def run(rounds: int, tools: bool, history: str) -> list[dict]:
     rows = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -89,9 +106,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--plain", action="store_true", help="without Hermes")
     ap.add_argument("--history", choices=["none", "stiff"], default="stiff")
+    ap.add_argument("--talk", action="store_true", help="one longer conversation instead, to read yourself")
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if args.talk:
+        talk(not args.plain)
+        return 0
     rows = run(args.rounds, not args.plain, args.history)
     out = RESULTS / f"personality_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)

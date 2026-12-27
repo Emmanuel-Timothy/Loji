@@ -25,9 +25,10 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, NOT_HERSELF, SPOKEN_REMINDER,
-                      TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, parse_reply,
-                      reply_language, talks_like_an_assistant, without_stock_lines)
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, NOT_HERSELF,
+                      PLAYFUL, SPOKEN_REMINDER, TONE_REMINDER, TOOLS_REMINDER, asks_what_she_is, attachments_reminder,
+                      build_system_prompt, parse_reply, reply_language, says_nothing, talks_like_an_assistant, tone,
+                      without_stock_lines)
 from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
@@ -269,6 +270,10 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message += LESSON_REMINDER.format(user=cfg.user_name, phrases=phrases, language=language)
         history = history_for_model(body.session_id, body.message, budget)
 
+        past = store.recent_messages(body.session_id, 8)
+        how = tone([m["content"] for m in past if m["role"] == "user"] + [body.message], cfg.persona_name, cfg.user_name)
+        last_reply = next((m["content"] for m in reversed(past) if m["role"] == "assistant"), None)
+
         def store_user_message() -> None:
             mid = store.add_message(body.session_id, "user", body.message)
             if files:
@@ -289,7 +294,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             try:
                 result = await run_in_threadpool(
                     app.state.hermes.start,
-                    message + TOOLS_REMINDER.format(name=cfg.persona_name, user=cfg.user_name, language=language),
+                    message + TOOLS_REMINDER.format(name=cfg.persona_name, user=cfg.user_name, language=language, tone=how),
                     system_prompt(tools=True), history)
                 if wanted and missing(result):
                     # Small models sometimes copy an earlier "done" from the history without doing anything
@@ -299,10 +304,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(tools=True), history)
                     claimed = missing(result)
-                elif result.status == "completed" and not files:
+                elif result.status == "completed" and how == PLAYFUL and not files:
                     text = parse_reply(result.output)[0]
-                    if (talks_like_an_assistant(body.message, text) and not without_stock_lines(text)
-                            and not store.waiting_app_request() and not store.app_calls_since(before)):
+                    empty = talks_like_an_assistant(body.message, text) and says_nothing(without_stock_lines(text))
+                    repeated = text == last_reply and len(text) >= 40     # "Done!" twice is fine
+                    if ((empty or repeated) and not store.waiting_app_request() and not store.app_calls_since(before)):
                         again = await run_in_threadpool(
                             app.state.hermes.start,
                             message + NOT_HERSELF.format(name=cfg.persona_name, user=cfg.user_name, language=language),
@@ -319,8 +325,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 if claimed:
                     return say(body.session_id, NOT_DONE[language if language in NOT_DONE else "English"].format(app=wanted),
                                "flustered")
-                return finish(body.session_id, result, used_tools=True, message=None if files else body.message)
+                return finish(body.session_id, result, used_tools=True,
+                              message=body.message if how == PLAYFUL and not files else None)
 
+        if how != PLAYFUL:
+            message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))
         messages = [{"role": "system", "content": system_prompt()}, *history,
                     {"role": "user", "content": message}]
         try:

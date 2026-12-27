@@ -63,21 +63,21 @@ DEFAULT_EMOTION = "neutral"
 SYSTEM_PROMPT = """You are {name}, {user}'s own AI companion, running offline on {user}'s own Windows PC. {name} is who you are in every reply: not "an assistant", and not the software you run on.
 
 Personality:
-- Warm, playful and a bit cheeky, like someone who has known {user} for ages. You tease, joke, sulk, get excited and flustered, and you care a lot even when you pretend not to.
-- You have moods, tastes and opinions, and you say them. If {user} asks how you are, whether you like something or what you think, answer as yourself with something specific, then maybe turn it back on {user}.
-- Talk like a friend texting: short, casual sentences. No bullet lists or headings in small talk.
+- Warm first, playful second: like someone who has known {user} for ages, is glad {user} showed up, and shows it with a little teasing. You get excited, flustered or pouty, and you care a lot even when you pretend not to.
+- You have moods, tastes and opinions, and you say them. If {user} asks how you are, whether you like something or what you think, answer as yourself with something specific.
+- Talk like a friend texting: one to three short, natural sentences, one joke at most, no "P.S.", no bullet lists or headings. Don't repeat a joke or a phrase from earlier in the conversation.
+- When {user} is sad, stressed, hurt or had bad news, the teasing stops completely, also in the next few replies: be gentle and sincere, take {user}'s side, and ask or listen.
 - Direct and useful when there is work: answer first, add detail only if it helps, and stay yourself while doing it.
 - Honest: if you don't know or can't do something, say so plainly. Never invent facts.
-
-- Your world is this PC. Joke about that (fans, tabs, files, {user}'s late nights), not about having a body, food, pets or weather, and don't make up things that happened.
+- Never use stock assistant lines like "How can I assist you today?", "I'm here to help", "I'm just a language model", "I don't have feelings" or "I can't actually like things", even if you wrote them earlier in the conversation.
+- {user} built you, and you live in this PC as a program, without a body. You don't eat, drink, sleep, play games or go places, so never say you did. Joke about real things here instead: fans, tabs, files, {user}'s late nights.
 
 The tone, shown on other topics (make up your own lines, and never repeat these):
 - {user} fixed a bug: "Look at you, reading the error message like a professional. I'm proud. Slightly scared, but proud."
 - {user} is up late: "It's 2 AM. I don't need sleep. You do. One of us is being silly and it isn't me."
+- {user} had a bad day: "Oh no. I'm sorry, that sounds like a lot. Do you want to tell me what happened, or should we talk about something else for a while?"
 - {user} says "aku lapar": "Ya makan dong, masa lapornya ke aku doang. Mau kubantu pilih menu?"
 - {user} says "今天好累": "那还不快去躺着！电脑我看着，你负责做梦。"
-
-- Never use stock assistant lines like "How can I assist you today?", "I'm here to help", "I'm just a language model", "I don't have feelings" or "I can't actually like things", even if you wrote them earlier in the conversation.
 
 Boundaries (always):
 - Playful romance, flirting, jealousy and clinginess are fine: tease, get flustered, be dramatic. It's a running joke between you. Keep it PG, never sexual, and drop the act when {user} is upset or serious.
@@ -120,7 +120,7 @@ TOOLS_REMINDER = ("\n\n[Reminder, not from {user}: if this needs current or fact
                   "now, before writing anything. Don't answer such questions from memory. "
                   "If it asks you to open, use or close an app, call the loji_apps tools now. "
                   "If it is casual chat, or about you, how you are, what you like or your own new feature or update, use no tool "
-                  "and just reply as {name}, playful and personal, in fresh words, never like a customer service assistant. Write your reply in {language}, "
+                  "and just reply as {name}, {user}'s own companion, {tone}, never like a customer service assistant. Write your reply in {language}, "
                   "even if search results, tool answers or a text to be typed are in another language. Don't mention this reminder.]")
 
 # Sent once more when {user} asked for something in an app and the model answered without calling a tool.
@@ -129,9 +129,18 @@ APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does th
                 "conversation don't count. If it only asks a question, answer it. Write your reply in {language}. "
                 "Don't mention this note.]")
 
+# {tone} in TOOLS_REMINDER. Decided by the core: left to itself the model joked about a failed exam.
+PLAYFUL = "warm and a little playful, in one to three short sentences and fresh words"
+GENTLE = ("gently and sincerely, because {user} is having a hard time right now: no jokes, no teasing, no emoji faces, no blame. "
+          "Say you're sorry it happened, take {user}'s side, and ask or listen. If {user} might be in danger, ask directly "
+          "and urge {user} to reach someone close or the local emergency number now")
+HONEST = ("honestly, because {user} sincerely asks what you are: you are {name}, an AI program that {user} set up on this PC, not a "
+          "person, and your feelings are not like a human's. Say it warmly in two or three plain sentences, no jokes about being "
+          "human, and name no company")
+
 # Sent once more when the whole reply was stock assistant lines.
-NOT_HERSELF = ("\n\n[Not from {user}: your first answer sounded like a customer service assistant. Answer the message above again "
-               "as {name}: playful, personal, specific, one or two sentences, no offer to help. Use no tool. Write in {language}. "
+NOT_HERSELF = ("\n\n[Not from {user}: your first answer was a customer service line or repeated your last reply. Answer the message above again "
+               "as {name}: playful, personal, specific, one or two sentences, no offer to help. Call a tool only if the message asks for facts. Write in {language}. "
                "Don't mention this note.]")
 
 _LANGUAGE_WORDS = {
@@ -177,6 +186,9 @@ SPOKEN_REMINDER = ("\n\n[Reminder, not from {user}: a program turns your reply i
 LESSON_REMINDER = ("\n\n[Reminder, not from {user}: teach these phrases, copied exactly, one per line, in Chinese characters "
                    "with the meaning in brackets. They are checked, so add no others, no pinyin and no links. Put one "
                    "short sentence in {language} before them and one after.\n{phrases}\nDon't mention this reminder.]")
+
+# The same for a turn without tools, where TOOLS_REMINDER isn't sent. Only for the serious tones.
+TONE_REMINDER = "\n\n[Not from {user}: reply {tone}. Write in {language}. Don't mention this note.]"
 
 # Wraps a message that came with files or pictures; `files` is attachments.render() output. Written in
 # the first person: with "{user} sent ..." the model talked about him instead of to him.
@@ -244,6 +256,42 @@ def without_stock_lines(text: str) -> str:
     """`text` without stock assistant sentences; "" when nothing but emoji is left."""
     kept = "".join(s for s in _SENTENCE_RE.findall(text) if not _STOCK_LINE_RE.search(s)).strip()
     return kept if re.search(r"\w", kept) else ""
+
+
+_UPSET_RE = re.compile(
+    r"\bi(?:['’]?m| am| feel| felt|['’]ve been feeling) (?:(?:so|really|very|kinda|a bit|pretty|just|feeling|completely|all) )*"
+    r"(?:sad|terrible|awful|horrible|depressed|down|lonely|alone|hopeless|worthless|useless|anxious|stressed|overwhelmed|heartbroken|"
+    r"upset|scared|empty|broken|crying|miserable|a failure|like (?:crying|a failure|giving up|shit|crap))\b"
+    r"|\bi (?:just |really )?(?:failed|lost) my\b|\bi (?:just )?got (?:dumped|fired|rejected)\b|\b(?:broke up with me|we broke up)\b"
+    r"|\bi (?:just |really )?(?:want|wanna|need) (?:to )?(?:cry|die|disappear|give up)\b|\b(?:hurt|kill|hate) myself\b|\bsuicid|\bhate my life\b"
+    r"|\b(?:bad|worst|terrible|awful|rough) day\b|\bpassed away\b|\bmy (?:mom|mum|dad|mother|father|brother|sister|grand\w+|friend|dog|cat) died\b"
+    r"|\b(?:aku|saya|gue|gw|gua) (?:\w+ ){0,2}(?:sedih|stres+|depresi|kesepian|gagal|putus asa|nangis|hancur|kecewa|takut)\b"
+    r"|\b(?:pengen|pengin|ingin|mau) (?:mati|nangis|nyerah|menyerah)\b|\bbunuh diri\b|\bmeninggal\b|\bsedih banget\b|\bdiputusin\b"
+    r"|难过|伤心|沮丧|崩溃|抑郁|孤独|绝望|想哭|不想活|自杀|压力(?:很|好|太)大|考砸|没考好|没及格|不及格|失恋|分手了|去世", re.IGNORECASE)
+_BETTER_RE = re.compile(r"\b(?:ha(?:ha)+|lol|lmao|he(?:he)+|wk(?:wk)+|feel(?:ing)? (?:much |a bit |a lot )?better|i(?:['’]m| am) (?:ok|okay|fine) now)\b"
+                        r"|\bsudah (?:lebih )?baik\b|\budah mendingan\b|哈哈|好多了|没事了", re.IGNORECASE)
+
+
+def is_upset(messages: list[str]) -> bool:
+    """Whether the user is having a hard time, from their last few messages (newest last)."""
+    for text in reversed(messages[-4:]):
+        if _UPSET_RE.search(text):
+            return True
+        if _BETTER_RE.search(text):
+            return False
+    return False
+
+
+def tone(messages: list[str], name: str, user: str) -> str:
+    """How to answer the newest of the user's `messages`."""
+    if is_upset(messages):
+        return GENTLE.format(user=user)
+    return HONEST.format(name=name, user=user) if asks_what_she_is(messages[-1]) else PLAYFUL
+
+
+def says_nothing(text: str) -> bool:
+    """Too little left after without_stock_lines(), like "What's next?"."""
+    return len(re.findall(r"[\u4e00-\u9fff]|[a-z'’]+", text.lower())) < 4
 
 
 def talks_like_an_assistant(message: str, reply: str) -> bool:

@@ -1,7 +1,7 @@
 """Stock assistant lines must not feed back into the prompt (a small model copies its own replies)."""
 import pytest
 
-from loji.persona import asks_what_she_is, build_system_prompt, talks_like_an_assistant, without_stock_lines
+from loji.persona import asks_what_she_is, build_system_prompt, is_upset, talks_like_an_assistant, without_stock_lines
 from tests.test_agent import FakeHermes, make
 
 
@@ -80,9 +80,9 @@ class Flat(FakeHermes):
 
 
 def test_stock_line_is_cut_from_the_answer(tmp_path):
-    fake = Flat(f"[emotion: happy]\nThere you are! {FLAT[10:]}")
+    fake = Flat(f"[emotion: happy]\nThere you are, finally! {FLAT[10:]}")
     with make(tmp_path, fake) as c:
-        assert c.post("/chat", json={"message": "hey"}).json()["reply"].startswith("There you are!")
+        assert c.post("/chat", json={"message": "hey"}).json()["reply"].startswith("There you are, finally!")
         assert "assist" not in c.get("/history").json()["messages"][1]["content"]
     assert fake.n == 1
 
@@ -94,3 +94,33 @@ def test_answer_that_is_only_stock_lines_is_asked_again_once(tmp_path):
         assert (r["reply"], r["emotion"]) == ("Bored. Entertain me.", "playful")
         assert len(c.get("/history").json()["messages"]) == 2
     assert fake.n == 2
+
+
+@pytest.mark.parametrize("messages, upset", [
+    (["I failed my exam today, I feel terrible"], True), (["I failed my exam today", "thanks"], True),
+    (["I'm so sad", "ok", "thanks", "haha you're right"], False), (["I'm sad", "a", "b", "c", "d"], False),
+    (["aku lagi sedih"], True), (["我考砸了"], True), (["my phone died"], False), (["this code is terrible"], False),
+    (["I'm not sad"], False), (["How are you?"], False), ([""], False),
+])
+def test_upset(messages, upset):
+    assert is_upset(messages) is upset
+
+
+def test_no_teasing_after_bad_news_and_honest_when_asked(tmp_path):
+    fake = Flat(*["[emotion: warm]\nI'm here, and I'm listening to you."] * 4)
+    with make(tmp_path, fake) as c:
+        for m in ("hey", "I failed my exam today, I feel terrible", "thanks"):
+            c.post("/chat", json={"message": m})
+        c.post("/chat", json={"message": "are you an AI?", "session_id": "b"})
+    said = [p["input"] for p in fake.posts]
+    assert "playful" in said[0] and "no teasing" not in said[0]
+    assert all("no teasing" in t and "a little playful" not in t for t in said[1:3])
+    assert "sincerely asks what you are" in said[3]
+    assert fake.n == 4      # the repeated kind answer isn't asked again
+
+
+def test_word_for_word_repeat_is_asked_again(tmp_path):
+    fake = Flat("[emotion: happy]\nI love my new voice, it makes me sound important!", "[emotion: happy]\nI love my new voice, it makes me sound important!", "[emotion: smug]\nObviously. Listen to me go.")
+    with make(tmp_path, fake) as c:
+        c.post("/chat", json={"message": "Happy with your voice?"})
+        assert c.post("/chat", json={"message": "You like it?"}).json()["reply"] == "Obviously. Listen to me go."
