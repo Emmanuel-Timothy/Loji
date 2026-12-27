@@ -64,8 +64,7 @@ class VoiceEngine:
         return self._tts(",".join(str(f) for f in rules if f.exists()),
                          kokoro=so.OfflineTtsKokoroModelConfig(
                              model=str(d / "model.int8.onnx"), voices=str(d / "voices.bin"),
-                             tokens=str(d / "tokens.txt"), data_dir=str(d / "espeak-ng-data"),
-                             lexicon=f"{d / 'lexicon-us-en.txt'},{d / 'lexicon-zh.txt'}"))
+                             tokens=str(d / "tokens.txt"), lexicon=f"{d / 'lexicon-us-en.txt'},{d / 'lexicon-zh.txt'}"))
 
     def _load_listen(self, d: Path):
         _, so, _ = _libs()

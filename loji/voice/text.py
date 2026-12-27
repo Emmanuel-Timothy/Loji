@@ -65,14 +65,21 @@ def pieces(text: str) -> list[tuple[str, str]]:
     """[(sentence, language)], so the first one can play while the rest is still being made."""
     text = clean(text)
     out: list[tuple[str, str]] = []
+    short: dict[str, int] = {}      # per language: join a sentence to the one before if that is shorter than this
     for sentence in END.split(text):
         for s in _split_long((sentence or "").strip()):
             if not any(c.isalnum() for c in s):
                 continue
             lang = language(s, text)
-            # very short sentences sound choppy on their own
-            if out and out[-1][1] == lang and len(out[-1][0]) < (8 if lang == "zh" else 25):
-                out[-1] = (f"{out[-1][0]} {s}", lang)
-            else:
-                out.append((s, lang))
+            if out and out[-1][1] == lang and len(out[-1][0]) < short.get(lang, 0):
+                out[-1] = (f"{out[-1][0]} {s}", lang)       # very short sentences sound choppy on their own
+                continue
+            if lang == "zh" and "zh" not in short:
+                # Chinese takes as long to make as to play: start with a short bit, so she answers sooner
+                cut = re.match(r".{2,}?[，,；;：:、](?=.)", s)
+                out += [(p.strip(), lang) for p in ((cut.group(), s[cut.end():]) if cut else (s,))]
+                short[lang] = 0
+                continue
+            short[lang] = 8 if lang == "zh" else 25
+            out.append((s, lang))
     return out

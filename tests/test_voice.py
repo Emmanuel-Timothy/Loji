@@ -22,7 +22,10 @@ sf = pytest.importorskip("soundfile")
 def test_pieces_have_the_right_language():
     assert pieces("Hi Timothy! How are you today? Aku kangen kamu, tau nggak?") == [
         ("Hi Timothy! How are you today?", "en"), ("Aku kangen kamu, tau nggak?", "id")]
-    assert [p[1] for p in pieces("你好，Timothy！今天过得怎么样？")] == ["zh", "zh"]
+    assert [p[1] for p in pieces("你好，Timothy！今天过得怎么样？")] == ["zh"] * 3
+    # Chinese is slow to make, so the first bit is short and later short ones are joined
+    assert [p[0] for p in pieces("早上好！我们今天有三件事要做，第一件是喝咖啡。好。对吧？走吧！")] == [
+        "早上好！", "我们今天有三件事要做，第一件是喝咖啡。", "好。 对吧？ 走吧！"]
     # "Hmm" alone says nothing about the language: follow the rest of the reply
     assert pieces("Hmm.\nAku nggak yakin soal itu, tapi boleh dicoba.")[0][1] == "id"
 
@@ -92,15 +95,23 @@ def test_install_resumes_and_keeps_only_what_is_needed(tmp_path, shop):
     inst = Installer(tmp_path, shop.client)
     st = inst.status(size=True)
     assert st["installed"] is False and st["download_mb"] >= 3
-    shop.cut = 1000
-    inst.run()
-    assert "try again" in inst.error and not installed(tmp_path, "main")
+    inst.pause = 0
+    shop.cut = 1000                             # drops once: it carries on by itself
     inst.start()
     inst._thread.join(5)
     assert shop.ranges == [None, "bytes=1000-", None]
     assert inst.status() == {"installed": True, "installing": False, "progress": "", "error": ""}
     assert sorted(p.name for p in (tmp_path / "a").rglob("*")) == ["m.onnx", "sub", "x"]
     assert not list(tmp_path.glob("*.part")) and not list(tmp_path.glob("*.tmp"))
+
+
+def test_install_gives_up_when_nothing_arrives(tmp_path, shop):
+    def dead(req):
+        raise httpx.ReadTimeout("timed out")
+    inst = Installer(tmp_path, httpx.Client(transport=httpx.MockTransport(dead)))
+    inst.pause = 0
+    inst.run()
+    assert "timed out" in inst.error and not installed(tmp_path, "main")
 
 
 def test_a_broken_download_is_reported_and_not_kept(tmp_path, shop):

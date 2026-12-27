@@ -6,12 +6,14 @@ import os
 import shutil
 import tarfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import httpx
 
 log = logging.getLogger("uvicorn.error")
+TRIES = 6       # stalls in a row, without a single new byte, before giving up
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 
 
@@ -34,8 +36,7 @@ MODELS = {
                   ("duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx",
                    "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin")),
     "chinese": Model("Chinese voice", f"{RELEASES}/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
-                     ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt",
-                      "espeak-ng-data")),
+                     ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt")),
     "listen": Model("Listening", f"{RELEASES}/asr-models/sherpa-onnx-whisper-small.tar.bz2",
                     ("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"),
                     keep=("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt")),
@@ -101,10 +102,11 @@ class Installer:
         self._mb: int | None = None
         self.progress = ""
         self.error = ""
+        self.pause = 3.0        # seconds before trying again
 
     def _client(self) -> httpx.Client:
         if self._http is None:
-            self._http = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=60))
+            self._http = httpx.Client(follow_redirects=True, timeout=30)
         return self._http
 
     @property
@@ -155,6 +157,25 @@ class Installer:
     def _one(self, m: Model) -> None:
         self.base.mkdir(parents=True, exist_ok=True)
         part = self.base / (m.url.rsplit("/", 1)[1] + ".part")
+        stalls, size = 0, -1
+        while True:
+            try:
+                self._fetch(m, part)
+                break
+            except (httpx.TransportError, VoiceError) as e:     # a slow or shaky connection: carry on from here
+                now = part.stat().st_size if part.exists() else 0
+                stalls, size = (stalls + 1 if now <= size else 1), now
+                if stalls >= TRIES:
+                    raise
+                log.info("%s: connection stalled (%s), continuing at %.0f MB", m.title, e, now / 1e6)
+                time.sleep(self.pause)
+        self.progress = f"{m.title}: unpacking"
+        try:
+            _extract(part, m, self.base / m.folder)
+        finally:                                # a broken file must not be resumed forever
+            part.unlink(missing_ok=True)
+
+    def _fetch(self, m: Model, part: Path) -> None:
         have = part.stat().st_size if part.exists() else 0
         headers = {"Range": f"bytes={have}-"} if have else {}
         with self._client().stream("GET", m.url, headers=headers) as r:
@@ -172,8 +193,3 @@ class Installer:
                         self.progress = f"{m.title} {100 * have // max(total, have, 1)}%"
         if have < total:
             raise VoiceError(f"{m.title}: connection lost, try again to continue")
-        self.progress = f"{m.title}: unpacking"
-        try:
-            _extract(part, m, self.base / m.folder)
-        finally:                                # a broken file must not be resumed forever
-            part.unlink(missing_ok=True)
