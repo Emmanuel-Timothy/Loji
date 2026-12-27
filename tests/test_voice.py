@@ -13,7 +13,7 @@ from loji.server import create_app
 from loji.voice import models, read_voice_switch, write_voice_switch
 from loji.voice.engine import WINDOW, VoiceEngine, windows
 from loji.voice.models import Installer, Model, VoiceError, installed
-from loji.voice.text import clean, pieces
+from loji.voice.text import by_script, clean, pieces
 
 np = pytest.importorskip("numpy")
 sf = pytest.importorskip("soundfile")
@@ -25,6 +25,14 @@ def test_pieces_have_the_right_language():
     assert [p[1] for p in pieces("你好，Timothy！今天过得怎么样？")] == ["zh", "zh"]
     # "Hmm" alone says nothing about the language: follow the rest of the reply
     assert pieces("Hmm.\nAku nggak yakin soal itu, tapi boleh dicoba.")[0][1] == "id"
+
+
+def test_english_words_inside_chinese():
+    assert by_script("我今天在用 Python 写代码。") == [("我今天在用", "zh"), ("Python", "en"), ("写代码。", "zh")]
+    assert by_script("你好，Timothy！") == [("你好，", "zh"), ("Timothy！", "en")]
+    assert by_script("用C++和VS Code写3个程序") == [
+        ("用", "zh"), ("C++", "en"), ("和", "zh"), ("VS Code", "en"), ("写3个程序", "zh")]
+    assert by_script("今天有3件事。") == [("今天有3件事。", "zh")]
 
 
 def test_things_that_are_not_for_the_ear_are_left_out():
@@ -175,6 +183,22 @@ def test_higher_pitch_keeps_the_length(tmp_path):
     hz = np.abs(np.fft.rfft(x)).argmax() * r / len(x)
     assert r == rate and len(x) == pytest.approx(rate, abs=2) and hz == pytest.approx(260, abs=1)
     assert np.abs(x).max() == pytest.approx(0.5, abs=0.05)
+
+
+def test_the_main_voice_says_english_words_in_chinese(tmp_path):
+    pytest.importorskip("sherpa_onnx")
+    said = []
+
+    def voice(name, rate, n):
+        def generate(text, cfg):
+            said.append((name, text))
+            return SimpleNamespace(samples=np.full(n, 0.3), sample_rate=rate)
+        return SimpleNamespace(num_speakers=n, generate=generate)
+    eng = VoiceEngine(tmp_path, pitch=1.0)
+    eng._models.update(main=voice("main", 44100, 44100), chinese=voice("chinese", 16000, 16000))
+    x, rate = eng.say("我在用 Python 写代码。", "zh")
+    assert said == [("chinese", "我在用"), ("main", "Python"), ("chinese", "写代码。")]
+    assert rate == 44100 and len(x) == pytest.approx(3 * 44100, abs=5)
 
 
 def test_sherpa_accepts_our_settings(tmp_path):

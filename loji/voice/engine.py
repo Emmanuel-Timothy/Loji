@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from .models import VoiceError, installed, model_dir
-from .text import pieces
+from .text import by_script, pieces
 
 GAP_SECONDS = 0.18      # pause between sentences
 WINDOW = 28.0           # Whisper hears at most 30 seconds at a time
@@ -83,6 +83,13 @@ class VoiceEngine:
         Higher pitch = spoken slower by the same factor, then played faster: the length stays the same
         and the voice sounds smaller and younger, not just higher."""
         np, so, _ = _libs()
+        parts = by_script(text) if lang == "zh" else []
+        if len(parts) > 1:                      # the Chinese voice skips English words: the main voice says those
+            clips = [self.say(t, part_lang, speaker, pitch) for t, part_lang in parts]
+            rate = max(r for _, r in clips)
+            return np.concatenate([resample(trim(x), r, rate) for x, r in clips]), rate
+        if parts:
+            lang = parts[0][1]
         key = "chinese" if lang == "zh" else "main"
         cfg = so.GenerationConfig()
         cfg.speed = self.speed
@@ -160,6 +167,13 @@ class VoiceEngine:
                 langs.append(s.result.lang)
         texts = [t for t in texts if any(c.isalnum() for c in t)]
         return {"text": " ".join(texts), "language": langs[0] if texts else ""}
+
+
+def trim(x, keep: int = 1500):
+    """Without the silence around it, so a word fits into the sentence."""
+    import numpy as np
+    loud = np.flatnonzero(np.abs(x) > 0.01)
+    return x[max(0, loud[0] - keep):loud[-1] + keep] if len(loud) else x
 
 
 def resample(x, src: int, dst: int):

@@ -11,7 +11,7 @@ Everything runs offline on the CPU, so the graphics card stays free for the lang
 | Noticing when you stop talking | Silero VAD | the chat window |
 
 All four run on one library, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Each model loads on
-first use and then stays in memory. Her Chinese voice is a different person from her main voice.
+first use and then stays in memory. Her Chinese voice is a different person from her main voice, and the main voice says the English words in it.
 
 ## Set up once
 ```powershell

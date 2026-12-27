@@ -48,6 +48,17 @@ def language(text: str, whole: str = "") -> str:
     return "id" if lean > 0 else "en"
 
 
+def by_script(text: str) -> list[tuple[str, str]]:
+    """Split a Chinese sentence around its English words: 我在用 Python 写代码 -> zh, en, zh."""
+    out: list[tuple[str, str]] = []
+    for bit in re.split(r"([A-Za-z](?:[\w .'’+#&/-]*[\w+#])?)", text, flags=re.ASCII):
+        if any(c.isalnum() for c in bit):
+            out.append((bit.strip(), "en" if re.match("[A-Za-z]", bit) else "zh"))
+        elif out and bit.strip():               # punctuation belongs to what came before
+            out[-1] = (out[-1][0] + bit.strip(), out[-1][1])
+    return out
+
+
 def _split_long(s: str) -> list[str]:
     out = []
     limit = MAX_PIECE // 3 if HAN.search(s) else MAX_PIECE
