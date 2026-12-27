@@ -27,8 +27,16 @@ class FakeAPI:
     def answer_callback(self, cid, text=None):
         self.answers.append(text)
 
-    def send_typing(self, chat_id):
+    def send_typing(self, chat_id, action="typing"):
         pass
+
+    def download(self, file_id):
+        if file_id == "gone":
+            raise TelegramError("getFile: 400")
+        return file_id.encode()
+
+    def send_voice(self, chat_id, ogg):
+        self.sent.append({"chat_id": chat_id, "voice": ogg})
 
 
 class FakeCore:
@@ -47,6 +55,14 @@ class FakeCore:
         if message == "down":
             raise CoreError("can't reach Loji core")
         return {"reply": "Halo Timothy!", "emotion": "happy", "pending_action": None}
+
+    def voice_listen(self, audio):
+        if audio == b"early":
+            raise CoreError("HTTP 503: the voice isn't installed yet")
+        return audio.decode()
+
+    def voice_speak(self, text, part=None, fmt="wav"):
+        return f"{fmt}:{text}".encode()
 
     def pending(self):
         return list(self.pending_items)
@@ -143,7 +159,60 @@ def test_core_down_and_non_text(bot):
     assert bot.api.sent[-1]["text"].startswith("⚠️")
     u = msg("x"); del u["message"]["text"]; u["message"]["photo"] = [{}]
     bot.handle(u)
-    assert "only read text" in bot.api.sent[-1]["text"]
+    assert "only read text and voice" in bot.api.sent[-1]["text"]
+
+
+def _voice(file_id):
+    u = msg("x")
+    del u["message"]["text"]
+    u["message"]["voice"] = {"file_id": file_id, "duration": 2}
+    return u
+
+
+def test_voice_message_gets_text_and_voice_back(bot):
+    bot.handle(_voice("apa kabar"))
+    assert [m.get("text") or m["voice"] for m in bot.api.sent] == [
+        "🎤 apa kabar", "😊 Halo Timothy!", b"ogg:Halo Timothy!"]
+    assert bot.client.chats == [("apa kabar", None)]
+    bot.handle(msg("hai"))                               # typed: text only
+    assert bot.api.sent[-1]["text"] == "😊 Halo Timothy!"
+    bot.handle(msg("/voice on")); bot.handle(msg("hai"))
+    assert "voice" in bot.api.sent[-1]
+    bot.handle(msg("/voice off")); bot.handle(_voice("hai"))
+    assert bot.api.sent[-1]["text"] == "😊 Halo Timothy!"
+
+
+def test_voice_problems_are_explained(bot):
+    bot.handle(_voice("early"))
+    assert "Get voice" in bot.api.sent[-1]["text"]
+    bot.handle(_voice("gone"))
+    assert "send it again" in bot.api.sent[-1]["text"]
+    bot.handle(_voice(""))
+    assert "any words" in bot.api.sent[-1]["text"]
+    stranger = _voice("hai"); stranger["message"]["from"]["id"] = STRANGER
+    n = len(bot.api.sent)
+    bot.handle(stranger)
+    assert len(bot.api.sent) == n and bot.client.chats == []
+
+
+def test_api_uploads_voice_and_downloads_without_leaking_the_token():
+    api = TelegramAPI("123:SECRET")
+
+    def handler(req):
+        if req.url.path.endswith("/sendVoice"):
+            body = req.read()
+            assert b'name="chat_id"' in body and b"OggS" in body and b'filename="loji.ogg"' in body
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+        if req.url.path.endswith("/getFile"):
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": json.loads(req.content)["file_id"]}})
+        return httpx.Response(200, content=b"data") if req.url.path == "/file/bot123:SECRET/voice/1.oga" \
+            else httpx.Response(404)
+    api._http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert api.send_voice(ME, b"OggS")["message_id"] == 1
+    assert api.download("voice/1.oga") == b"data"
+    with pytest.raises(TelegramError) as e:
+        api.download("nope")
+    assert "404" in str(e.value) and "SECRET" not in str(e.value)
 
 
 def test_split_text():

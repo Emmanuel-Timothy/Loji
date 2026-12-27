@@ -4,6 +4,7 @@ State flow:  idle -> listening (you type) -> thinking (request sent)
              -> speaking (reply types out, mouth moves, emotion shows)
              -> idle (emotion held a few seconds, then back to neutral).
 Long inactivity makes her sleepy; any key or click wakes her.
+Talk (or F3) listens to the microphone; the Voice button turns reading out loud on and off, Esc hushes her.
 F1 shows the emotion test panel, F2 (or the button on the picture) switches between the
 full-colour and red-line styles, Ctrl+T toggles always-on-top.
 """
@@ -23,13 +24,18 @@ from tkinter import font as tkfont
 
 import yaml
 
+from loji.voice import read_voice_switch, write_voice_switch
+from loji.voice.models import model_dir
+
 from .client import CoreError, LojiClient
 from .expressions import EXPRESSIONS, STATES
 from .renderers import RENDERERS, STYLES, make_renderer
+from .voice import Ears, Speaker
 
 ROOT = Path(__file__).resolve().parents[2]
 ICON = ROOT / "assets" / "loji.ico"
 STYLE_FILE = ROOT / "data" / "avatar.json"  # remembers the style you switched to (git-ignored)
+DATA = ROOT / "data"
 BG, PANEL, FG, DIM = "#1e1e1e", "#262626", "#e6e6e6", "#8a8a8a"
 YOU, ERR, OK = "#7cc4ff", "#ff7b72", "#5fd38d"
 VOWELS = set("aeiouyAEIOUY") | set("āēīōū")
@@ -93,14 +99,21 @@ def set_icon(window: tk.Tk | tk.Toplevel, app_id: str) -> None:
 
 class AvatarApp:
     def __init__(self, root: tk.Tk, settings: Settings, client: LojiClient | None = None,
-                 style_file: Path = STYLE_FILE):
+                 style_file: Path = STYLE_FILE, data_dir: Path = DATA):
         self.root, self.cfg, self.style_file = root, settings, style_file
+        self.voice_file = data_dir / "voice.json"
+        self.voice_on = read_voice_switch(self.voice_file)
+        self.voice_ready = False
+        self.voice_offered = False              # the download size was shown, the next click starts it
+        self.next_install_check: float | None = None
         self.seen_style = saved_style(style_file)
         self.next_style_check = 0.0
         self.renderers: dict = {}
         self.renderer = None
         self.client = client or LojiClient(settings.core_url, settings.session_id, settings.token)
         self.results: queue.Queue = queue.Queue()
+        self.speaker = Speaker(self.client, lambda text: self.results.put((self._sys, text)))
+        self.ears = Ears(model_dir(data_dir / "voice", "vad") / "silero_vad.onnx")
         self.busy = False
         self.pending: dict | None = None
         self.speech: list[str] = []
@@ -134,6 +147,10 @@ class AvatarApp:
         self.style_btn = tk.Button(self.stage, command=self.switch_style, bg="#1a0a0d", fg="#ff6a5e",
                                    activebackground="#3a1016", activeforeground="#ffb3aa", relief="flat",
                                    bd=0, padx=8, pady=3, font=(base, 9), cursor="hand2", takefocus=0)
+        self.voice_btn = tk.Button(self.stage, command=self.toggle_voice, bg="#1a0a0d", fg="#ff6a5e",
+                                   activebackground="#3a1016", activeforeground="#ffb3aa", relief="flat",
+                                   bd=0, padx=8, pady=3, font=(base, 9), cursor="hand2", takefocus=0)
+        self._show_voice()
         style_error = None
         try:
             self._show_renderer(self.cfg.renderer)
@@ -179,9 +196,11 @@ class AvatarApp:
         self.entry.pack(side="left", fill="x", expand=True, ipady=6)
         self.send_btn = tk.Button(row, text="Send", width=8, command=self.send)
         self.send_btn.pack(side="right", padx=(8, 0))
+        self.talk_btn = tk.Button(row, text="Talk", width=8, command=self.listen)
+        self.talk_btn.pack(side="right", padx=(8, 0))
         self.entry.bind("<Return>", lambda _e: self.send())
         self.entry.bind("<KeyRelease>", self._on_typing)
-        self.entry.bind("<Escape>", lambda _e: self.entry.delete(0, "end"))
+        self.entry.bind("<Escape>", lambda _e: self._escape())
         self.entry.focus_set()
 
         self.debug = tk.Frame(r, bg=BG)
@@ -194,6 +213,7 @@ class AvatarApp:
                                                                        sticky="ew")
         r.bind("<F1>", lambda _e: self._toggle_debug())
         r.bind("<F2>", lambda _e: self.switch_style())
+        r.bind("<F3>", lambda _e: self.listen())
         r.bind("<Control-t>", lambda _e: self._toggle_topmost())
         r.bind_all("<Key>", lambda _e: self._activity(), add="+")
         r.bind_all("<Button>", lambda _e: self._activity(), add="+")
@@ -219,6 +239,8 @@ class AvatarApp:
         self.style_btn.configure(text="Colour" if name == "redline" else "Red line")
         self.style_btn.place(relx=1.0, x=-22, y=18, anchor="ne")
         self.style_btn.lift()
+        self.voice_btn.place(x=22, y=18, anchor="nw")
+        self.voice_btn.lift()
 
     def switch_style(self) -> None:
         name = STYLES[1] if self.style == STYLES[0] else STYLES[0]
@@ -240,6 +262,125 @@ class AvatarApp:
                     self._show_renderer(name)
                 except RuntimeError as e:
                     self._sys(str(e))
+
+    # -- voice ---------------------------------------------------------------
+    def _show_voice(self) -> None:
+        self.voice_btn.configure(text="Voice on" if self.voice_on and self.voice_ready else
+                                 "Voice off" if self.voice_ready else "Get voice")
+
+    def toggle_voice(self) -> None:
+        if not self.voice_ready:
+            self._get_voice()
+            return
+        self.voice_on = not self.voice_on
+        if not self.voice_on:
+            self.speaker.stop()
+        try:
+            write_voice_switch(self.voice_file, self.voice_on)
+        except OSError:
+            pass  # it still counts until the window closes
+        self._show_voice()
+
+    def follow_voice(self) -> None:
+        """Pick up the switch in the control window."""
+        on = read_voice_switch(self.voice_file)
+        if on != self.voice_on:
+            self.voice_on = on
+            if not on:
+                self.speaker.stop()
+            self._show_voice()
+
+    def _get_voice(self) -> None:
+        """First click says how big the download is, the second one starts it."""
+        if self.next_install_check is not None:
+            return
+        if self.voice_offered:
+            self._sys("Downloading my voice. You can keep chatting.")
+            self.next_install_check = 0.0
+            self._background(self.client.voice_install, self._on_voice, self._on_voice_error)
+        else:
+            self._background(lambda: self.client.voice_status(size=True), self._offer_voice, self._on_voice_error)
+
+    def _offer_voice(self, st: dict) -> None:
+        if st["installed"] or st["installing"]:
+            self._on_voice(st)
+            return
+        self.voice_offered = True
+        mb = st.get("download_mb")
+        self._sys(f"To speak and listen I need a one-time download{f' of {mb:,} MB' if mb else ''}. "
+                  "After that it works offline. Press Get voice again to start.")
+
+    def _on_voice(self, st: dict) -> None:
+        was, self.voice_ready = self.voice_ready, st["installed"]
+        if st["installing"]:
+            self.next_install_check = time.monotonic() + 1.0
+            self.voice_btn.configure(text=st["progress"] or "Downloading")
+            return
+        started, self.next_install_check = self.next_install_check is not None, None
+        self._show_voice()
+        if st["error"] and started:
+            self._sys(st["error"] + ". Press Get voice to continue.")
+        elif self.voice_ready and not was and started:
+            self._sys("My voice is ready. Press Talk or F3 to talk to me.")
+
+    def _on_voice_error(self, err: Exception) -> None:
+        self.next_install_check = None
+        self._show_voice()
+        self._sys(str(err))
+
+    def listen(self) -> None:
+        """Talk button: start listening, or stop early if already listening."""
+        if self.ears.active:
+            self.ears.finish()
+            return
+        if not self.voice_ready:
+            self._get_voice()
+            return
+        if self.busy:
+            return
+        if self.pending:
+            self._sys("Approve or deny the pending action first.")
+            return
+        self._finish_speech()
+        self.speaker.stop()                     # so she doesn't hear herself
+        self._activity()
+        self.busy = True
+        self.send_btn.configure(state="disabled")
+        self.talk_btn.configure(text="Done")
+        self.set_state("listening")
+        self._background(self.client.voice_warm_up, lambda _r: None, lambda _e: None)
+        self.ears.start(lambda out: self.results.put((self._on_heard, out)))
+
+    def _stop_listening(self, text: str = "") -> None:
+        self.busy = False
+        self.send_btn.configure(state="normal")
+        self.talk_btn.configure(text="Talk", state="normal")
+        self.set_state("idle")
+        if text:
+            self._sys(text)
+
+    def _on_heard(self, out) -> None:
+        if isinstance(out, Exception):
+            self._stop_listening(str(out))
+        elif out is None:
+            self._stop_listening("I didn't hear anything.")
+        else:
+            self.talk_btn.configure(state="disabled")
+            self.set_state("thinking")
+            self._background(lambda: self.client.voice_listen(out), self._on_words,
+                             lambda e: self._stop_listening(str(e)))
+
+    def _on_words(self, text: str) -> None:
+        self._stop_listening("" if text else "I couldn't make out any words.")
+        if text:
+            self._send_text(text)
+
+    def _escape(self) -> None:
+        self.entry.delete(0, "end")
+        self.speaker.stop()
+        if self.ears.active:
+            self.ears.cancel()
+            self._stop_listening()
 
     def _toggle_debug(self) -> None:
         if self.debug.winfo_ismapped():
@@ -326,7 +467,14 @@ class AvatarApp:
 
     def _startup(self) -> dict:
         info = self.client.health()
-        return {"health": info, "history": self.client.history(12), "pending": self.client.pending()}
+        return {"health": info, "history": self.client.history(12), "pending": self.client.pending(),
+                "voice": self._voice_status()}
+
+    def _voice_status(self) -> dict:
+        try:
+            return self.client.voice_status()
+        except CoreError:                       # an older core: chatting still works
+            return {"installed": False, "installing": False, "progress": "", "error": ""}
 
     def _on_startup(self, data: dict) -> None:
         h = data["health"]
@@ -345,6 +493,7 @@ class AvatarApp:
         if data["pending"]:
             p = data["pending"][-1]
             self._show_pending({"run_id": p["run_id"], "summary": p["summary"]})
+        self._on_voice(data["voice"])
         self.set_emotion("happy", hold=3)
 
     def _on_error(self, err: Exception) -> None:
@@ -363,7 +512,11 @@ class AvatarApp:
             self._sys("Approve or deny the pending action first.")
             return
         self.entry.delete(0, "end")
+        self._send_text(text)
+
+    def _send_text(self, text: str) -> None:
         self._finish_speech()
+        self.speaker.stop()
         self.write(text, "you", "You")
         self.busy = True
         self.send_btn.configure(state="disabled")
@@ -405,6 +558,8 @@ class AvatarApp:
         self.speech = list(text)
         self.speech_budget = 0.0
         self.set_state("speaking")
+        if self.voice_on and self.voice_ready:
+            self.speaker.say(text)
 
     def _finish_speech(self) -> None:
         if self.speech:
@@ -416,15 +571,20 @@ class AvatarApp:
         self.speech_budget += rate * dt
         n = int(self.speech_budget)
         target = self.talk * 0.5
-        if n:
+        if n and self.speech:
             self.speech_budget -= n
             chunk, self.speech = self.speech[:n], self.speech[n:]
             self._append("".join(chunk))
             last = chunk[-1]
             target = 1.0 if last in VOWELS else 0.15 if last in " \n.,!?;:" else 0.5
+        voiced = self.speaker.active
+        if voiced:                              # the mouth follows the sound, not the typing
+            target = self.speaker.level
         self.talk += (target - self.talk) * 0.6
         self.renderer.set_talk_level(self.talk)
-        if not self.speech:
+        if voiced:
+            self.last_activity = time.monotonic()
+        if not self.speech and not voiced:
             self.talk = 0.0
             self.renderer.set_talk_level(0.0)
             self.emotion_until = time.monotonic() + self.cfg.emotion_hold_seconds
@@ -441,9 +601,13 @@ class AvatarApp:
         if now >= self.next_style_check:
             self.next_style_check = now + 1.0
             self.follow_style()
+            self.follow_voice()
+        if self.next_install_check and now >= self.next_install_check:
+            self.next_install_check = now + 60  # until the answer is here
+            self._background(self.client.voice_status, self._on_voice, self._on_voice_error)
         if self.state == "speaking":
             self._speak_step(dt)
-        elif self.state == "listening" and (now > self.listen_until or not self.entry.get().strip()):
+        elif self.state == "listening" and not self.busy and (now > self.listen_until or not self.entry.get().strip()):
             self.set_state("idle")
         elif self.state == "error" and now > self.emotion_until:
             self.set_state("idle")
