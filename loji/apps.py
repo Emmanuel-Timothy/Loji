@@ -48,20 +48,21 @@ BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "
 RISKY = re.compile(
     r"\b(send|reply|post|publish|share|submit|delete|remove|erase|discard|don.?t save|uninstall|install|update|reset|"
     r"format|overwrite|replace|pay|buy|purchase|order|checkout|check out|subscribe|donate|transfer|withdraw|bid|"
-    r"confirm|approve|accept|agree|allow|continue|yes|ok|execute|run|print|call|join|leave|block|report|unfriend|"
+    r"confirm|approve|accept|agree|allow|continue|yes|ok|execute|run|print|call|join|leave|cut|paste|block|report|unfriend|"
     r"close|quit|exit|end task|sign out|log ?out|shut ?down|restart|empty|clear (all|history|data)|"
     r"kirim|balas|bagikan|hapus|buang|jangan simpan|bayar|beli|pesan|berlangganan|konfirmasi|setuju|izinkan|"
-    r"lanjutkan|ya|oke|tutup|keluar|timpa|ganti|pasang|copot|telepon|gabung|cetak|jalankan)\b"
+    r"lanjutkan|ya|oke|tutup|keluar|timpa|ganti|pasang|copot|telepon|gabung|cetak|jalankan|potong|tempel)\b"
     r"|发送|回复|发布|分享|提交|删除|移除|丢弃|不保存|卸载|安装|更新|重置|覆盖|替换|支付|付款|购买|下单|订阅|转账|"
     r"确认|确定|同意|允许|继续|^是|关闭|退出|注销|关机|重启|清空|打印|呼叫|加入|运行|执行", re.IGNORECASE)
 
-# "Write something" goes into a new page here (Ctrl+N), never into a note that was already open.
+# "Write something" goes on a new page here, never into a note that was already open.
 NEW_PAGE = {"notepad"}
 UNTITLED = ("untitled", "tanpa judul", "tidak berjudul", "无标题")   # window title of a page that is no file yet
 
 EDITABLE = {"edit", "document", "combobox"}
 KEYS = {"enter", "tab", "escape", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
         "ctrl+z", "ctrl+s", "ctrl+f", "ctrl+n"}
+CHANGES_TEXT = {"enter", "tab", "ctrl+z", "ctrl+s"}
 KEY_ALIASES = {"return": "enter", "esc": "escape", "page up": "pageup", "page down": "pagedown",
                "arrow up": "up", "arrow down": "down", "arrow left": "left", "arrow right": "right"}
 MAX_CONTROLS, MAX_TEXT, MAX_TYPE = 50, 1500, 5000
@@ -304,7 +305,12 @@ class Apps:
             e = self._element(app, win, number)
         else:
             # Always look first: the model often skips look_at_app, and typing blind would skip the checks below
-            fields = [c for c in self._look(app, win)[1] if c.kind in EDITABLE and not c.password]
+            for _ in range(10):
+                fields = [c for c in self._look(app, win)[1] if c.kind in EDITABLE and not c.password]
+                if fields or not self._has_pages(app):
+                    break
+                self.sleep(0.3)      # still starting
+                win = self._window(app)
             if len(fields) == 1:
                 e = fields[0]
             elif fields or app.ask_before_enter:
@@ -319,6 +325,8 @@ class Apps:
         if self._has_pages(app):
             if e is None:
                 raise AppError(f"{app.name} shows no page to type on. Call look_at_app to see what it shows.")
+            if press_enter:          # the model adds this for no reason; a line break needs no key
+                text, press_enter = text + "\n", False
             hers = there.strip() and not not_hers
             blank = not there.strip() and self._untitled(win)
             # Also when the page is an empty file, or `replace` is set: the model sets that for no reason
@@ -350,6 +358,12 @@ class Apps:
     def _has_pages(app: App) -> bool:
         return bool({_stem(p) for p in app.process} & NEW_PAGE)
 
+    def _own_page(self, app: App, win: Window) -> bool:
+        """Is the open page Loji's own, or empty and no file?"""
+        pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
+        there = self.ui.read(pages[0]) if len(pages) == 1 else "?"
+        return there == self.wrote.get(app.name) if there.strip() else self._untitled(win)
+
     @staticmethod
     def _untitled(win: Window) -> bool:
         return win.title.rsplit(" - ", 1)[0].lower().lstrip("*") in UNTITLED   # not "untitled ideas.txt"
@@ -357,18 +371,19 @@ class Apps:
     def _new_page(self, app: App, win: Window) -> tuple[Window, Element]:
         if self.store.waiting_app_request():
             raise AppError(WAITING)
-        old = win
-        self.ui.key(win, "ctrl+n")
-        for i in range(12):
+        # Never by pressing Ctrl+N: a Notepad that is still loading takes that as the letter n, in the open note
+        if not self.ui.new_tab(win):
+            self.ui.launch(app)
+        for i in range(20):
             self.sleep(0.3)
-            win = self._window(app)
-            if i == 5 and win == old:       # Notepad was still starting and missed it
-                self.ui.key(win, "ctrl+n")
-            if not self._untitled(win):     # still the old page, or a question about it
-                continue
-            pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
-            if len(pages) == 1 and not self.ui.read(pages[0]).strip() and self._window(app) == win:
-                return win, pages[0]
+            if i == 9:          # it was still starting
+                self.ui.launch(app)
+            for win in self.ui.windows(app):
+                if not self._untitled(win):
+                    continue
+                pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
+                if len(pages) == 1 and not self.ui.read(pages[0]).strip():
+                    return win, pages[0]
         raise AppError(f"{app.name} already has text open and no empty page appeared, so nothing was typed. "
                        "Tell Timothy.")
 
@@ -379,6 +394,13 @@ class Apps:
         key = KEY_ALIASES.get(key, key)
         if key not in KEYS:
             raise AppError(f"Loji can only press: {', '.join(sorted(KEYS))}.")
+        if self._has_pages(app):
+            if key == "ctrl+n":
+                self._new_page(app, win)
+                return f"{app.name} shows a new empty page."
+            if key in CHANGES_TEXT and not self._own_page(app, win):
+                return self._ask(app, win, {"action": "key", "key": key},
+                                 f"Press {key} in {app.name}, in a text I didn't write (window: {win.title})")
         req = {"action": "key", "key": key}
         if key == "enter" and (app.ask_before_enter or self._risky_focus(win)):
             typed = self.typed.get(app.name)
@@ -514,8 +536,9 @@ def build_server(apps: Apps):
     @server.tool()
     def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False,
                   add_to_existing: bool = False) -> str:
-        """Type text into a field, exactly the words Timothy gave, never translated. number: the field from look_at_app (0 = the only field). In Notepad it goes on
-        a new page if another text is open; add_to_existing=true adds to that text instead. replace=true clears the
+        """Type text into a field, in exactly the words Timothy gave, never translated: for "write: halo from Loji" the
+        text is "halo from Loji". number: the field from look_at_app (0 = the only field). In Notepad it goes on a new
+        page if another text is open; add_to_existing=true adds to that text instead. replace=true clears the
         field first. The answer says whether the text arrived correctly."""
         return answer(apps.type_text, app, text, number, press_enter, replace, add_to_existing)
 

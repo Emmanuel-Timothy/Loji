@@ -30,7 +30,8 @@ is clicked without asking, so keep apps where a wrong click is expensive on `use
 - open anything outside the list, or a terminal, script or registry editor even if listed
 - use File Explorer or a code editor (open only: they have a command line inside)
 - type into password fields
-- type when another window is in front
+- type when another window is in front. In Notepad she doesn't use the keyboard at all: the text goes
+  straight onto her own page
 - press Enter after text that came out wrong: she reads it back first
 
 ## What to expect
@@ -40,7 +41,7 @@ Her model can't see pictures. She reads the names Windows gives to buttons and f
 - Open only: games, and anything that draws its own screen.
 - Programs running as administrator can't be controlled, and neither can a locked PC.
 - An 8B model handles short jobs of a few steps. Long ones go wrong, so ask for one thing at a time.
-- She uses your real mouse focus and keyboard: don't type while she is working.
+- Outside Notepad she uses your real mouse focus and keyboard: don't type while she is working.
 
 ## Why not Hermes's own computer_use
 It asks for approval per kind of action (all clicks, all typing), not per app, so one "always"

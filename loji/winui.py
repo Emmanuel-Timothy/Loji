@@ -30,6 +30,8 @@ user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wt.HWND, wt.UINT], wt
 user32.GetForegroundWindow.restype = wt.HWND
 user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wt.POINT], wt.HWND
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wt.UINT, wt.UINT,
+                                      ctypes.POINTER(ctypes.c_size_t)]
 user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 for _f in ("IsWindow", "IsWindowVisible", "IsWindowEnabled", "IsIconic", "SetForegroundWindow", "BringWindowToTop"):
     getattr(user32, _f).argtypes = [wt.HWND]
@@ -157,6 +159,13 @@ def _app_id(hwnd: int) -> str:
     from win32com.propsys import propsys, pscon
     store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
     return store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() or ""
+
+
+def _message(hwnd: int, msg: int, wparam: int = 0, lparam: int = 0) -> int:
+    result = ctypes.c_size_t()
+    if not user32.SendMessageTimeoutW(hwnd, msg, wparam, lparam, 2, 5000, ctypes.byref(result)):
+        raise AppError("The app isn't responding, so the text may not be there. Call look_at_app to check.")
+    return result.value
 
 
 def package_of(exe: str) -> str:
@@ -431,39 +440,21 @@ class WinUI:
     @limited(240)
     def type(self, win: Window, e: Element | None, text: str, replace_all: bool, enter: bool) -> bool:
         """True if the text was read back and is right. Wrong text raises, before Enter is pressed."""
-        self._need_front(win)
         if not user32.IsWindowEnabled(win.hwnd):
             raise AppError("The app is showing a dialog. Call look_at_app to see it.")
+        field = 0
         if e:
             self._check_same(e)
+            field = self._native_field(win, e)
+        if field:
+            self.front(win)     # only so he can see it: the text goes to this one field, wherever the keyboard is
+            checked = self._insert(field, e, text, replace_all)
+        else:
+            self._need_front(win)
+            checked = self._type_keys(win, e, text, replace_all)
+        if enter and field:
+            self._need_front(win)
             e.ref.SetFocus()
-            time.sleep(0.1)
-            if not e.ref.CurrentHasKeyboardFocus and e.kind == "edit":
-                raise AppError("That field doesn't accept typing right now.")
-            if replace_all:
-                _send(_combo("ctrl", ord("A")) + _key("delete"))
-            else:
-                _send(_combo("ctrl", VK["end"], EXTENDED))
-            time.sleep(0.05)
-        before = self._read(e) if e else ""
-        for i, c in enumerate(text):    # one by one: Notepad garbles text that arrives in a burst
-            if not self._is_front(win.hwnd):
-                raise AppError(f"Another window came to the front, so typing stopped after {i} characters.")
-            _send(_char(c))
-            time.sleep(0.015)
-        checked = False
-        if e:
-            now = ""
-            for _ in range(10):
-                time.sleep(0.1)
-                now = self._read(e)
-                if now.rstrip("\n") == (before + text).rstrip("\n"):
-                    checked = True
-                    break
-            # Some fields can't be read. Only a text that did change and is wrong is an error.
-            if not checked and now != before and text.strip() not in now:
-                raise AppError(f"The text came out wrong in the app. It now ends with: ...{now[-len(text) - 20:]!r}. "
-                               "Tell Timothy it went wrong.")
         if enter:
             time.sleep(0.15)
             if not self._is_front(win.hwnd):
@@ -471,6 +462,79 @@ class WinUI:
             _send(_key("enter"))
             time.sleep(0.15)
         return checked
+
+    @staticmethod
+    def _native_field(win: Window, e: Element) -> int:
+        """The field's own window handle, for classic text boxes such as Notepad's page. 0 for all others."""
+        hwnd = e.ref.CurrentNativeWindowHandle or 0
+        if not hwnd or user32.GetAncestor(hwnd, 2) != win.hwnd:
+            return 0
+        name = _text(user32.GetClassNameW, hwnd).lower()
+        return hwnd if name == "edit" or name.startswith("richedit") else 0
+
+    def _insert(self, field: int, e: Element, text: str, replace_all: bool) -> bool:
+        """Hand over the whole text at once, without the keyboard, so nothing can garble or misplace it."""
+        before = "" if replace_all else self._read(e)
+        end = _message(field, 0x0E)                                         # WM_GETTEXTLENGTH
+        _message(field, 0xB1, *((0, -1) if replace_all else (end, end)))    # EM_SETSEL
+        buf = ctypes.create_unicode_buffer(text.replace("\n", "\r\n"))
+        _message(field, 0xC2, 1, ctypes.addressof(buf))                     # EM_REPLACESEL, can be undone
+        checked, now = self._arrived(e, before + text)
+        if not checked:
+            raise AppError(f"The text didn't arrive correctly in the app. It now ends with: "
+                           f"...{now[-len(text) - 20:]!r}. Tell Timothy it went wrong.")
+        return True
+
+    def _arrived(self, e: Element, wanted: str) -> tuple[bool, str]:
+        now = ""
+        for _ in range(10):
+            time.sleep(0.1)
+            now = self._read(e)
+            if now.rstrip("\n") == wanted.rstrip("\n"):
+                return True, now
+        return False, now
+
+    def _type_keys(self, win: Window, e: Element | None, text: str, replace_all: bool) -> bool:
+        before = "" if replace_all or not e else self._read(e)
+        for gap in (0.03, 0.08):     # a busy PC can garble keys: once more, slower
+            if e:
+                e.ref.SetFocus()
+                time.sleep(0.1)
+                if not e.ref.CurrentHasKeyboardFocus and e.kind == "edit":
+                    raise AppError("That field doesn't accept typing right now.")
+                if replace_all or gap > 0.03:
+                    _send(_combo("ctrl", ord("A")) + _key("delete"))
+                else:
+                    _send(_combo("ctrl", VK["end"], EXTENDED))
+                time.sleep(0.05)
+            for i, c in enumerate(text):
+                if not self._is_front(win.hwnd):
+                    raise AppError(f"Another window came to the front, so typing stopped after {i} characters.")
+                _send(_char(c))
+                time.sleep(gap)
+            if not e:
+                return False
+            checked, now = self._arrived(e, before + text)
+            # Some fields can't be read. Only a text that did change and is wrong is an error.
+            if checked or now == before or text.strip() in now:
+                return checked
+            if before.strip() or "\n" in text or e.kind != "edit":     # not hers to clear, or Enter may have sent it
+                break
+        raise AppError(f"The text came out wrong in the app. It now ends with: ...{now[-len(text) - 20:]!r}. "
+                       "Tell Timothy it went wrong.")
+
+    @limited(15)
+    def new_tab(self, win: Window) -> bool:
+        """Press the app's own "new tab" button. False if it has none (the classic Notepad)."""
+        import comtypes.client
+        from comtypes.gen import UIAutomationClient as U
+        uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+        el = uia.ElementFromHandle(win.hwnd).FindFirst(4, uia.CreatePropertyCondition(P_ID, "AddButton"))
+        p = self._pattern(el, INVOKE, U.IUIAutomationInvokePattern) if el else None
+        if not p:
+            return False
+        p.Invoke()
+        return True
 
     @limited(10)
     def key(self, win: Window, key: str) -> None:

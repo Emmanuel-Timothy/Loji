@@ -41,7 +41,7 @@ def test_notepad_type_enter_and_close(apps):
     print(apps.open_app("notepad"))
     seen = apps.look_at_app("Notepad")
     print(seen)
-    text = "halo Timothy, 你好 100%\nline two"
+    text = "halo Timothy, 你好 100%\nline two 😀"
     out = apps.type_text("Notepad", text, press_enter=True)
     assert "exactly as given" in out, out
     out = apps.type_text("Notepad", "iii end: " + "the quick brown fox " * 10)
@@ -93,6 +93,22 @@ def test_existing_note_stays_untouched(apps, tmp_path, mine):
     seen = apps.look_at_app("Notepad")
     assert "halo from Loji" in seen and "my own note" not in seen
     assert note.read_text() == mine
+
+
+def test_notepad_right_after_start_ten_times(apps):
+    """The case that garbled text on a busy PC: type the moment the window exists."""
+    for i in range(10):
+        apps.open_app("Notepad")
+        out = apps.type_text("Notepad", f"beli susu dan roti {i}\n", press_enter=True)
+        assert "exactly as given" in out, out
+        subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True)
+        time.sleep(0.5)
+
+
+def test_long_text_into_notepad_behind_another_window(apps):
+    apps.open_app("Notepad")
+    apps.open_app("Calculator")          # Notepad is behind it
+    assert "exactly as given" in apps.type_text("Notepad", "x" * 3000)
 
 
 def test_start_menu_name_is_enough(apps):

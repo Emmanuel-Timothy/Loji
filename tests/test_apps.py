@@ -37,7 +37,7 @@ apps:
 class FakeUI:
     def __init__(self):
         self.open, self.log, self.elements, self.focus = {}, [], [], None
-        self.title, self.new_page, self.missed = "Untitled", True, 0
+        self.title, self.new_page, self.has_tabs = "Untitled", True, True
 
     def resolve(self, app):
         if app.name == "Sneaky":     # its Start menu entry really starts cmd
@@ -51,7 +51,19 @@ class FakeUI:
 
     def launch(self, app):
         self.log.append(("launch", app.name))
-        self.open[app.name] = len(self.open) + 1
+        if app.name not in self.open:
+            self.open[app.name] = len(self.open) + 1
+        elif self.new_page:
+            self._blank()
+
+    def new_tab(self, win):
+        self.log.append(("tab",))
+        if self.has_tabs and self.new_page:
+            self._blank()
+        return self.has_tabs
+
+    def _blank(self):
+        self.elements, self.title = [Element("Text", "document")], "Untitled - Notepad"
 
     def front(self, win): return True
     def look(self, win): return list(self.elements)
@@ -67,9 +79,6 @@ class FakeUI:
 
     def key(self, win, key):
         self.log.append(("key", key))
-        self.missed -= key == "ctrl+n"
-        if key == "ctrl+n" and self.new_page and self.missed < 0:
-            self.elements, self.title = [Element("Text", "document")], "Untitled - Notepad"
 
     def close(self, win):
         self.log.append(("close", win.hwnd))
@@ -153,7 +162,7 @@ def test_look_click_type(t):
     assert "Send" not in a.look_at_app("Notepad", find="bold") and '3. button "Bold"' in a.look_at_app("Notepad", "bold")
     a.click("Notepad", 3)
     a.type_text("Notepad", "hi", 1, press_enter=True)      # an empty untitled page is used as it is
-    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi", False, True)]
+    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi\n", False, False)]     # no key press in Notepad
     with pytest.raises(AppError, match="password"):
         a.type_text("Notepad", "x", 5)
     with pytest.raises(AppError, match="not a text field"):
@@ -215,10 +224,10 @@ def test_replacing_a_document_asks(t):
 def test_file_named_untitled_is_not_a_blank_page(t):
     a, ui, _ = t
     mine = ui.elements = [Element("Text", "document")]
-    ui.title, ui.missed = "untitled ideas.txt - Notepad", 1     # and Notepad misses the first Ctrl+N
+    ui.title, ui.has_tabs = "untitled ideas.txt - Notepad", False     # classic Notepad: a second window
     a.open_app("Notepad")
     assert "new page" in a.type_text("Notepad", "halo") and mine[0].value == ""
-    assert ui.log.count(("key", "ctrl+n")) == 2
+    assert [x[0] for x in ui.log] == ["launch", "tab", "launch", "type"]
 
 
 @pytest.mark.parametrize("text", ["my novel", ""])
@@ -235,7 +244,31 @@ def test_open_notes_are_never_typed_into(t, text, args):
     assert "new page" in a.type_text("Notepad", "halo", **args)
     a.type_text("Notepad", " again")           # her own text: goes on, no third page
     assert mine[0].value == text and ui.elements[0].value == "halo again"
-    assert [x[0] for x in ui.log] == ["launch", "key", "key", "key", "type", "type"]
+    assert [x[0] for x in ui.log] == ["launch", "tab", "launch", "tab", "type", "type"]
+
+
+def test_keys_that_change_text_ask_in_his_notes(t):
+    a, ui, store = t
+    ui.elements, ui.title = [Element("Text", "document", value="my novel")], "novel.txt - Notepad"
+    a.open_app("Notepad")
+    for key in ("enter", "ctrl+z", "ctrl+s", "tab"):
+        assert a.press_key("Notepad", key).startswith("NOT DONE YET")
+        store.drop_unasked_app_requests()
+    a.type_text("Notepad", "hers")
+    a.press_key("Notepad", "ctrl+z")
+    assert ui.log[-1] == ("key", "ctrl+z")
+    ui.elements[0].value = "changed by him"
+    a.press_key("Notepad", "ctrl+n")
+    assert ui.elements[0].value == "" and ("key", "ctrl+n") not in ui.log
+
+
+def test_waits_for_a_page_while_notepad_starts(t):
+    a, ui, _ = t
+    page, ui.elements, waits = Element("Text", "document"), [], []
+    a.sleep = lambda s: waits.append(s) or (len(waits) > 4 and setattr(ui, "elements", [page]))
+    a.open_app("Notepad")
+    a.type_text("Notepad", "halo")
+    assert page.value == "halo"
 
 
 def test_calculator_types_a_sum_and_sees_the_result(t):
