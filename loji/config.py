@@ -34,6 +34,7 @@ class Config:
     voice_speed: float = 1.05
     voice_chinese_speed: float = 0.9
     voice_threads: int = 4
+    voice_pitch: float = 1.0
 
     @property
     def voice_dir(self) -> Path:
@@ -77,4 +78,5 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         voice_speed=float(v.get("speed", 1.05)),
         voice_chinese_speed=float(v.get("chinese_speed", 0.9)),
         voice_threads=int(v.get("threads", 4)),
+        voice_pitch=float(v.get("pitch", 1.0)),
     )

@@ -71,7 +71,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                voice: VoiceEngine | None = None) -> FastAPI:
     cfg = cfg or load_config()
     voice = voice or VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_speed,
-                                 cfg.voice_chinese_speed, cfg.voice_threads)
+                                 cfg.voice_chinese_speed, cfg.voice_threads, cfg.voice_pitch)
     installer = Installer(cfg.voice_dir)
 
     @asynccontextmanager

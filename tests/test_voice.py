@@ -161,6 +161,22 @@ def test_long_recordings_are_cut_in_a_pause():
     assert 25 * rate <= len(got[0]) <= 25 * rate + 300
 
 
+def test_higher_pitch_keeps_the_length(tmp_path):
+    """A stand-in voice hums at 200 Hz and really speaks slower when told to."""
+    pytest.importorskip("sherpa_onnx")
+    rate = 44100
+
+    def generate(text, cfg):
+        n = round(rate / cfg.speed)
+        return SimpleNamespace(samples=0.5 * np.sin(2 * np.pi * 200 * np.arange(n) / rate), sample_rate=rate)
+    eng = VoiceEngine(tmp_path, speed=1.0, pitch=1.3)
+    eng._models["main"] = SimpleNamespace(num_speakers=10, generate=generate)
+    x, r = eng.say("hi", "en")
+    hz = np.abs(np.fft.rfft(x)).argmax() * r / len(x)
+    assert r == rate and len(x) == pytest.approx(rate, abs=2) and hz == pytest.approx(260, abs=1)
+    assert np.abs(x).max() == pytest.approx(0.5, abs=0.05)
+
+
 def test_sherpa_accepts_our_settings(tmp_path):
     """The real library, without models: a renamed option would fail here."""
     pytest.importorskip("sherpa_onnx")

@@ -38,8 +38,9 @@ you send one. Bots can't take live calls. Voice messages pass through Telegram's
 ```powershell
 .\.venv\Scripts\python.exe -m loji.voice samples
 ```
-writes the five female voices, in English and Indonesian, to `data/voice/samples/`. Put the number you like in
-`config.yaml` under `voice: speaker`, then restart the core. `speed`, `chinese_speed` and `threads` are there too.
+writes the five female voices, in English and Indonesian, to `data/voice/samples/`. `samples 1.2 1.4` writes them
+with a higher, cuter pitch. Put the number and pitch you like in `config.yaml` under `voice:` (`speaker` and
+`pitch`), then restart the core. `speed`, `chinese_speed` and `threads` are there too.
 
 ## API
 | Method | Path | |

@@ -25,9 +25,10 @@ def _libs():
 
 class VoiceEngine:
     def __init__(self, base: Path, speaker: int = 0, speed: float = 1.05, chinese_speed: float = 0.9,
-                 threads: int = 4):
+                 threads: int = 4, pitch: float = 1.0):
         self.base, self.speaker = Path(base), speaker
         self.speed, self.chinese_speed, self.threads = speed, chinese_speed, threads
+        self.pitch = min(max(pitch, 0.7), 1.8)
         self._models: dict = {}
         self._locks = {k: threading.Lock() for k in ("main", "chinese", "listen")}
 
@@ -76,8 +77,11 @@ class VoiceEngine:
             tokens=str(d / "small-tokens.txt"), language="", num_threads=self.threads)
 
     # -- speaking --------------------------------------------------------------
-    def say(self, text: str, lang: str, speaker: int | None = None):
-        """One sentence -> (float32 samples, sample rate)."""
+    def say(self, text: str, lang: str, speaker: int | None = None, pitch: float | None = None):
+        """One sentence -> (float32 samples, sample rate).
+
+        Higher pitch = spoken slower by the same factor, then played faster: the length stays the same
+        and the voice sounds smaller and younger, not just higher."""
         np, so, _ = _libs()
         key = "chinese" if lang == "zh" else "main"
         cfg = so.GenerationConfig()
@@ -88,6 +92,8 @@ class VoiceEngine:
             cfg.sid = self.speaker if speaker is None else speaker
             cfg.num_steps = 8
             cfg.extra["lang"] = lang
+        pitch = pitch or self.pitch
+        cfg.speed /= pitch
         with self._locks[key]:
             tts = self._get(key)
             if not 0 <= cfg.sid < tts.num_speakers:
@@ -96,6 +102,7 @@ class VoiceEngine:
         samples = np.asarray(audio.samples, dtype=np.float32)
         if not len(samples):
             raise VoiceError("couldn't say that")
+        samples = resample(samples, round(audio.sample_rate * pitch), audio.sample_rate)
         return np.clip(samples, -1, 1), audio.sample_rate
 
     def speak(self, text: str, part: int | None = None, fmt: str = "wav") -> tuple[bytes, int]:
@@ -160,7 +167,11 @@ def resample(x, src: int, dst: int):
     if src == dst or not len(x):
         return x
     n = round(len(x) * dst / src)
-    return np.interp(np.arange(n) * src / dst, np.arange(len(x)), x).astype(np.float32)
+    pad = src // 50                             # 20 ms of silence, so the end can't leak into the start
+    m = len(x) + pad
+    k = max(1, round(m * dst / src))
+    spectrum = np.fft.rfft(x, m)[:k // 2 + 1]   # dropping the top keeps a downsampled voice free of hiss
+    return (np.fft.irfft(spectrum, k) * (k / m)).astype(np.float32)[:n]
 
 
 def windows(audio, rate: int) -> list:

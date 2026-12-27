@@ -1,4 +1,4 @@
-"""Voice helper:  python -m loji.voice install | samples | check"""
+"""Voice helper:  python -m loji.voice install | samples [pitch ...] | check"""
 from __future__ import annotations
 
 import sys
@@ -11,7 +11,8 @@ from .engine import VoiceEngine
 from .models import Installer, VoiceError
 
 SAMPLE = ("Hi Timothy, it's me, Loji. So, is this the voice you want to hear every day?",
-          "Hai Timothy, ini aku, Loji. Gimana, suka suaraku yang ini?")
+          "Hai Timothy, ini aku, Loji. Gimana, suka suaraku yang ini?",
+          "嗨，我是Loji。你喜欢我这个声音吗？")
 
 CHECK = ("Good morning! I made a list of three things we should do today, and the first one is coffee.",
          "Selamat pagi! Aku sudah bikin daftar tiga hal yang harus kita kerjakan hari ini.",
@@ -52,18 +53,21 @@ def main() -> None:
         out = cfg.voice_dir / "samples"
         out.mkdir(parents=True, exist_ok=True)
         try:
-            for sid in range(5):                # 0-4 are the female voices, 5-9 the male ones
-                for text, lang in zip(SAMPLE, ("en", "id")):
-                    samples, rate = eng.say(text, lang, sid)
-                    sf.write(out / f"voice-{sid}-{lang}.wav", samples, rate)
+            for pitch in map(float, sys.argv[2:] or ["1"]):
+                for sid in range(5):            # 0-4 are the female voices, 5-9 the male ones
+                    for text, lang in zip(SAMPLE, ("en", "id")):
+                        samples, rate = eng.say(text, lang, sid, pitch)
+                        sf.write(out / f"voice-{sid}-pitch-{pitch:g}-{lang}.wav", samples, rate)
+                samples, rate = eng.say(SAMPLE[2], "zh", pitch=pitch)
+                sf.write(out / f"chinese-pitch-{pitch:g}.wav", samples, rate)
         except VoiceError as e:
             sys.exit(str(e))
-        print(f"Listen to the files in {out}, then set voice.speaker in config.yaml.")
+        print(f"Listen to the files in {out}, then set speaker and pitch under voice in config.yaml.")
         return
     if what == "check":
         try:
             check(VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_speed, cfg.voice_chinese_speed,
-                              cfg.voice_threads))
+                              cfg.voice_threads, cfg.voice_pitch))
         except VoiceError as e:
             sys.exit(str(e))
         return

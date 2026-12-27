@@ -38,6 +38,7 @@ memory:
 voice:
   # Speaking and listening, offline on the CPU. See docs/voice.md.
   speaker: 0                  # English/Indonesian voice: 0-4 female, 5-9 male (python -m loji.voice samples)
+  pitch: 1.0                  # higher = smaller and cuter, e.g. 1.25
   speed: 1.05                 # higher = faster
   chinese_speed: 0.9
   threads: 4                  # CPU threads
