@@ -214,6 +214,9 @@ def check(item: dict, message: str, before: str, name: str, user: str) -> str | 
     if (fact and plain(fact).startswith(plain(user)) and not says_more(fact, f"{message} {asked}", user)
             and bool(_NEGATIVE.search(quote)) == bool(_NEGATIVE.search(fact))):
         return fact
+    said = re.sub(r"\b(?:lol|lmao|btw|ha(?:ha)+|he(?:he)+|wk(?:wk)+)\b", " ", plain(quote))
+    if not asked and len(re.findall(r"[\u4e00-\u9fff]|[^\W\u4e00-\u9fff][\w']*", said)) < 4 and plain(quote) == plain(message):
+        return None     # "nooo I didn't lol" says nothing by itself
     if _ABOUT_ME.search(quote):
         return f'{user} said: "{quote}"'
     if not asked:       # "can't stand coffee": take the sentence it is in

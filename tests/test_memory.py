@@ -38,6 +38,10 @@ def test_only_what_was_said_is_saved():
     assert "said" in check("我喜欢蓝色", "我喜欢蓝色", "Timothy喜欢蓝色和红色的汽车。")
 
 
+def test_an_empty_remark_is_not_a_fact():
+    assert check("nooo I didn't lol", "nooo I didn't lol", "Timothy didn't eat pizza.", "I bet you ate pizza!") is None
+
+
 def test_text_to_work_on_is_not_about_him():
     for message, quote in (("translate this to Indonesian: my father is a doctor", "my father is a doctor"),
                            ("write an email saying: I will move to Canada", "I will move to Canada"),

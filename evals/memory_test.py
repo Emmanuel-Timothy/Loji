@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from loji.config import load_config
 from loji.db import Store
 from loji.llm import OllamaClient
-from loji.memory import Memory
+from loji.memory import Memory, event_date
 from loji.server import create_app
 
 # (what she said before, message, words that must be saved; None = nothing may be saved)
@@ -193,7 +193,7 @@ def talk(tools: bool) -> None:
             store.add_fact("Timothy's favourite food is nasi goreng.", "chat", today)
             store.add_fact("Timothy hates coffee.", "chat", today)
             store.add_fact("Timothy's brother Kevin just started high school.", "chat", today)
-            store.add_fact("Timothy has a math exam on Friday.", "chat", today, today + dt.timedelta(days=3))
+            store.add_fact("Timothy has a math exam on Friday.", "chat", today, event_date("on Friday", today))
             store.add_fact("Timothy punya kucing namanya Mochi.", "chat", today)
             store.add_fact("Timothy had an internship interview at Tokopedia.", "chat", today, today - dt.timedelta(days=1))
             for prompt in TALK:
