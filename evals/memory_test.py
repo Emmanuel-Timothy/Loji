@@ -109,6 +109,19 @@ UPDATES = [
 ]
 
 
+# What she should have in mind for a message. FACTS by letter.
+FACTS = {"f": "Timothy's favourite food is nasi goreng.", "c": "Timothy hates coffee.", "k": "Timothy's brother Kevin just started high school.",
+         "e": "Timothy has a math exam on Friday.", "m": "Timothy punya kucing namanya Mochi.", "h": "Timothy plays badminton every Saturday.",
+         "s": "Timothy is studying informatics at Binus."}
+# (message, letters she needs, letters that are fine too)
+RECALL = [("what should I eat tonight?", "f", "c"), ("aku laper nih, makan apa ya", "f", "c"), ("when is my exam again?", "e", ""),
+          ("what's my cat's name?", "m", ""), ("I'm studying all night", "", "esc"), ("how old is my brother?", "k", ""),
+          ("我的猫叫什么？", "m", ""), ("should I get a latte?", "c", "f"), ("what sport do I play?", "h", ""), ("kapan aku ujian?", "e", ""),
+          ("Hey Loji", "", ""), ("how are you?", "", ""), ("explain what a firewall is", "", "s"), ("lagi ngapain?", "", ""), ("thanks!", "", ""),
+          ("我今天有点无聊", "", "hm"), ("do you like your new voice?", "", ""), ("USD to IDR now", "", ""), ("open notepad", "", ""),
+          ("guess what I did today", "", "ehsk"), ("teach me some Chinese", "", ""), ("you're cute", "", "")]
+
+
 def fresh(tmp: str, name: str) -> tuple[Memory, Store]:
     cfg = replace(load_config(), db_path=Path(tmp) / f"{name}.db")
     m = Memory(cfg, OllamaClient(cfg))
@@ -153,7 +166,16 @@ def learn_test() -> int:
             left = {ids[f["id"]] for f in store.list_facts()}
             show(left == keep, f"{message!r} -> left: {[facts[k] for k in sorted(left)]}")
             m.close()
-    print(f"\n{wrong} wrong of {len(CASES) + len(UPDATES) + len(FORGET)}")
+        m, store = fresh(tmp, "recall")
+        ids = {f: k for k, f in FACTS.items()}
+        for f in FACTS.values():
+            store.add_fact(f, "chat", dt.date.today())
+        for message, need, fine in RECALL:
+            start = time.monotonic()
+            got = {ids[f] for f in m.recall(message, store.list_facts(), [])}
+            show(set(need) <= got <= set(need + fine), f"recall {message!r} -> {[FACTS[k] for k in sorted(got)]} ({time.monotonic() - start:.1f}s)")
+        m.close()
+    print(f"\n{wrong} wrong of {len(CASES) + len(UPDATES) + len(FORGET) + len(RECALL)}")
     return wrong
 
 

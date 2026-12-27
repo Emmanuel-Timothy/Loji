@@ -21,7 +21,10 @@ Forgetting deletes the saved memory, not the chat itself. While the message is s
    message. If its sentence says more than you did, your own words are saved instead
    (`Timothy said: "..."`).
 4. "On Friday" or "besok" is turned into the real date, so later she knows whether the exam is coming or over.
-5. A newer fact replaces an older one she saved herself ("I moved to Bandung"). Facts you added yourself are never replaced.
+5. Before each reply a quick extra step picks the facts that fit your message (about half a second to a second),
+   so she doesn't bring up your cat in every answer. The first message after a few hours also gets something
+   that just happened or is about to, so she can ask how it went.
+6. A newer fact replaces an older one she saved herself ("I moved to Bandung"). Facts you added yourself are never replaced.
 
 Never saved: passwords and card numbers, how you feel right now, bad news, commands, jokes with her,
 attached files, and messages over 1000 characters (mostly pasted text).
@@ -31,6 +34,6 @@ attached files, and messages over 1000 characters (mostly pasted text).
 |---|---|
 | `learn` | `false` = she saves nothing by herself |
 | `learn_after_seconds` | quiet time before she reads the new messages |
-| `facts_in_prompt` | with more facts than this, only the best fitting ones go with each message |
+| `facts_in_prompt` | how many facts she looks through per message, the best fitting first |
 
 Test with the real model, without touching her real memory: `python -m evals.memory_test`, and `--talk` for a conversation.

@@ -1,6 +1,7 @@
 """Long-term memory tests: the model is faked, the checks on its answers are real."""
 import datetime as dt
 import json
+import re
 import sqlite3
 import time
 from dataclasses import replace
@@ -40,7 +41,7 @@ def test_only_what_was_said_is_saved():
 def test_text_to_work_on_is_not_about_him():
     for message, quote in (("translate this to Indonesian: my father is a doctor", "my father is a doctor"),
                            ("write an email saying: I will move to Canada", "I will move to Canada"),
-                           ("open notepad and type I love pizza", "I love pizza"), ("翻译一下：我有两个孩子", "我有两个孩子")):
+                           ("open notepad and type I love pizza", "I love pizza"), ("翻译一下：我有两个孩子", "翻译一下：我有两个孩子"), ("翻译一下：我有两个孩子", "我有两个孩子")):
         assert check(message, quote, "Timothy " + quote) is None, message
     assert check("help me write this, my father is a doctor", "my father is a doctor", "Timothy's father is a doctor.")
 
@@ -125,6 +126,7 @@ class Model:
 
     def __init__(self, answers=None, broken=False):
         self.answers, self.broken, self.chats, self.jobs = answers or {}, broken, [], []
+        self.recall = True
 
     def __call__(self, request):
         if request.url.path == "/api/version":
@@ -137,6 +139,9 @@ class Model:
         if self.broken:
             return httpx.Response(200, json={"message": {"content": "not json {"}})
         newest = body["messages"][-1]["content"].rsplit("Newest message", 1)[1]
+        if "use" in body["format"]["properties"]:       # recall: everything fits, unless said otherwise
+            ids = [int(n) for n in re.findall(r"^(\d+)\. ", body["messages"][-1]["content"], re.M)]
+            return httpx.Response(200, json={"message": {"content": json.dumps({"use": ids if self.recall else []})}})
         out = next((a for word, a in self.answers.items() if word in newest), {"facts": [], "delete": []})
         return httpx.Response(200, json={"message": {"content": json.dumps(out)}})
 
@@ -163,11 +168,36 @@ def test_learns_by_herself_and_uses_it_in_every_session(tmp_path):
     with core(tmp_path, model) as c:
         c.post("/chat", json={"message": "my cat is Mochi"})
         assert settle(c) == ["Timothy's cat is Mochi."]
-        assert model.jobs[0]["options"]["num_ctx"] == model.jobs[0]["options"]["num_ctx"] == 16384
+        assert model.jobs[0]["options"]["num_ctx"] == 16384
         c.post("/chat", json={"message": "hi", "session_id": "telegram"})
         assert "Timothy's cat is Mochi." in model.chats[-1][0]["content"]
         c.post("/chat", json={"message": "my cat is Mochi"})        # told twice, saved once
         assert len(settle(c)) == 1
+
+
+def test_only_fitting_facts_reach_her_prompt(tmp_path):
+    model = Model()
+    model.recall = False
+    with core(tmp_path, model) as c:
+        c.post("/facts", json={"fact": "Timothy likes nasi goreng."})
+        c.post("/chat", json={"message": "how are you?"})
+        assert "nasi goreng" not in model.chats[-1][0]["content"] and "nothing that fits" in model.chats[-1][0]["content"]
+        for text in ("what do you know about me?", "kamu tau apa aja tentang aku?", "你记得我什么？"):
+            c.post("/chat", json={"message": text})
+            assert "nasi goreng" in model.chats[-1][0]["content"], text
+
+
+def test_first_message_after_a_while_brings_up_what_just_happened(tmp_path):
+    model = Model()
+    model.recall = False
+    with core(tmp_path, model) as c:
+        today = dt.date.today()
+        c.app.state.store.add_fact("Timothy has an exam tomorrow.", "chat", today - dt.timedelta(days=2), today - dt.timedelta(days=1))
+        c.app.state.store.add_fact("Timothy has a trip on Friday.", "chat", today, today + dt.timedelta(days=5))
+        c.post("/chat", json={"message": "hey"})
+        assert "exam tomorrow. (this was yesterday" in model.chats[-1][0]["content"] and "trip" not in model.chats[-1][0]["content"]
+        c.post("/chat", json={"message": "hey again"})
+        assert "exam" not in model.chats[-1][0]["content"]
 
 
 def test_updates_a_fact_but_not_one_about_something_else(tmp_path):

@@ -42,7 +42,7 @@ memory:
   history_messages: 20        # past messages sent to the model per request
   learn: true                 # she saves lasting facts about you from your chats, see docs/memory.md
   learn_after_seconds: 20     # quiet time before she does, so it never slows down a reply
-  facts_in_prompt: 40         # with more facts than this, only the best fitting ones are used per message
+  facts_in_prompt: 40         # how many facts she looks through per message, the best fitting first
 
 voice:
   # Speaking and listening, offline on the CPU. See docs/voice.md.

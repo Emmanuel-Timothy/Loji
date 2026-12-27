@@ -102,7 +102,7 @@ MEMORY_PROMPT = """
 Your memory of {user}, from earlier chats:
 {facts}
 How to use it:
-- Bring up one of these when it fits what {user} is talking about, naturally, like a friend who was paying attention. Don't force it into other topics, and list them only if {user} asks what you know.
+- Use what fits what {user} is talking about, naturally, like a friend who was paying attention. If it says something just happened, you can ask how it went.
 - This list and this conversation are all you remember. If {user} asks about something that isn't in them, say you don't know it yet, and never make up a memory.
 - You save new things about {user} by yourself after a chat, so never say you can't remember things.
 """
@@ -336,7 +336,7 @@ def build_system_prompt(name: str, user: str, facts: list[str] | None = None,
     `voice`: the speech models are installed."""
     facts_block = ""
     if facts is not None:
-        lines = "\n".join(f"- {f}" for f in facts) or "- (nothing yet)"
+        lines = "\n".join(f"- {f}" for f in facts) or "- (nothing that fits this message)"
         facts_block = MEMORY_PROMPT.format(user=user, facts=lines)
     prompt = SYSTEM_PROMPT.format(
         name=name, user=user, emotions=_emotion_list(), facts=facts_block

@@ -6,6 +6,8 @@ things, so the code checks every answer:
 - the quote it gives must be in the message, otherwise nothing is saved;
 - if the sentence it wrote says more than the message, the quote itself is saved instead;
 - dates like "on Friday" are worked out here, not by the model.
+Before a reply, a second small job picks the facts that fit the message. With all of them in her
+prompt she offered nasi goreng and her user's cat in every other reply.
 Only private chats end up in to_learn: the core queues them itself, so nothing else is ever read.
 """
 from __future__ import annotations
@@ -33,7 +35,7 @@ LEARN_PROMPT = """You look after the long-term memory of {name}, the AI companio
 
 Worth saving: family, friends and pets, where {user} lives, school and work, birthday, favourite things, likes and dislikes, hobbies, allergies, goals, projects, habits, and important plans such as an exam or a trip.
 
-A message can mix a fact with a question, a request or a complaint: then save the fact. When {user} asks {name} to remember something about {user}, always save it.
+A message can mix a fact with a question, a request or a complaint: then save the fact, also when it is only a few words at the end. When {user} asks {name} to remember something about {user}, always save it.
 
 Most messages have nothing worth saving. Then answer {{"facts": []}}. Never save:
 - questions, requests and commands ("open Spotify", "search the weather", "teach me Chinese")
@@ -56,6 +58,8 @@ Examples (not about {user}):
 "type I love my cat in notepad" -> {{"facts": []}}
 "btw my sister Dewi just started college in Bandung, anyway what's 5+5" -> {{"facts": [{{"quote": "my sister Dewi just started college in Bandung", "fact": "{user}'s sister Dewi goes to college in Bandung.", "replaces": 0}}]}}
 "help me fix this css please, I'm making a website for my mom's bakery" -> {{"facts": [{{"quote": "I'm making a website for my mom's bakery", "fact": "{user} is making a website for {user}'s mom's bakery.", "replaces": 0}}]}}
+"rekomendasi film dong, aku takut film horor" -> {{"facts": [{{"quote": "aku takut film horor", "fact": "{user} takut film horor.", "replaces": 0}}]}}
+"any idea what my boyfriend Rio would want for his birthday? he collects vinyl" -> {{"facts": [{{"quote": "my boyfriend Rio would want for his birthday? he collects vinyl", "fact": "{user}'s boyfriend Rio collects vinyl.", "replaces": 0}}]}}
 "aku nggak suka durian" -> {{"facts": [{{"quote": "aku nggak suka durian", "fact": "{user} nggak suka durian.", "replaces": 0}}]}}
 "我下周五有面试" -> {{"facts": [{{"quote": "我下周五有面试", "fact": "{user}下周五有面试。", "replaces": 0}}]}}"""
 
@@ -72,6 +76,25 @@ LEARN_SCHEMA = {
         "type": "object", "required": ["quote", "fact", "replaces"],
         "properties": {"quote": {"type": "string"}, "fact": {"type": "string"}, "replaces": {"type": "integer"}}}}},
 }
+
+RECALL_PROMPT = """{name} is the AI companion of {user}. Below are facts she remembers about {user}. Which of them does she need for a good answer to the newest message?
+Choose a fact only if the message asks about it, or if it is about the same topic: favourite food when {user} asks what to eat, hobbies when {user} is bored, an exam when {user} talks about studying. Choose at most 3.
+For greetings, small talk, questions about {name} and general questions choose none. The message may be in another language than the facts.
+Answer with the numbers: {{"use": [2]}}, or {{"use": []}} for none."""
+
+RECALL_MESSAGE = """Facts:
+{known}
+
+{name} said before: {before}
+
+Newest message from {user}: {message}"""
+
+RECALL_SCHEMA = {"type": "object", "required": ["use"],
+                 "properties": {"use": {"type": "array", "items": {"type": "integer"}}}}
+
+# On a message that asks about the user, when tools are on: she searched the web for "when is my exam?"
+FROM_MEMORY = ("\n\n[Not from {user}: you remember this about {user}:\n{facts}\n"
+               "If it answers the message, answer from it and don't search. Don't mention this note.]")
 
 FORGET_PROMPT = """{user} may be asking {name}, an AI companion, to forget something she has saved. Which saved facts does {user} want deleted? Choose only facts that the newest message clearly means. "Forget it" and "forget that" often just mean "never mind": then choose none. If you are not sure, choose none. The message may be in another language than the facts: "adikku" or "我弟弟" can mean the fact about a brother or sister, "lupain" means "forget".
 Answer with the numbers: {{"delete": [3]}}, or {{"delete": []}} for none."""
@@ -112,8 +135,13 @@ _KEEP = re.compile(r"\b(?:(?:can|could|will|would) you|please|pls|also|to) remem
 _DICTATED = re.compile(r"\b(?:translate|terjemah\w*|artikan)\b[^.!?。！？\n]*$|翻译[^。！？\n]*$|"
                        r"\b(?:type|write|say|send|post|text|tell \w+|poem|lyrics|story|sentence|ketik\w*|tulis\w*|kirim\w*|bilang|puisi)\b[^.!?\n]{0,40}[:\"“']\s*$|"
                        r"\b(?:type|ketik\w*)\s*$|(?:写|输入|发送)[^。！？\n]{0,20}[:：“\"]\s*$", re.IGNORECASE)
+_WORK_ON_IT = re.compile(r"^\W*(?:(?:please|pls|tolong|coba|can you|could you)\s+)*(?:translate|terjemah\w*|type|write|ketik\w*|tulis\w*)\b|^\W*(?:请|帮我|麻烦)*(?:翻译|写|输入)", re.IGNORECASE)
 _MEMORY = re.compile(r"\b(?:memor(?:y|ies)|remember\w*|forget|facts?|about me|told you|i said|ingat\w*|ingatan|memori|lupa\w*|tentang aku|bilang)\b|忘|记",
                      re.IGNORECASE)
+# "What do you know about me?": everything
+_TELL_ALL = re.compile(r"\b(?:know|remember|learn\w*|memor\w+) (?:\w+ ){0,3}(?:about|of) me\b|\bwho am i\b|\babout me\b[^.!]*\?|\bdescribe me\b|"
+                       r"\b(?:tau|tahu|inget|ingat) (?:\w+ ){0,3}(?:tentang|soal) (?:aku|saya|gue|gw)\b|\bsiapa aku\b|"
+                       r"(?:知道|记得|了解).{0,4}我.{0,4}(?:什么|哪些|多少)|我是谁|关于我", re.IGNORECASE)
 _ALL = re.compile(r"\b(?:all|everything|semua\w*)\b|全部|所有|一切", re.IGNORECASE)
 
 
@@ -177,6 +205,8 @@ def check(item: dict, message: str, before: str, name: str, user: str) -> str | 
             return None
         quote = quote.rstrip("?？ ")
     at = one_line(message, MAX_MESSAGE).casefold().find(quote.casefold())
+    if _WORK_ON_IT.search(quote):
+        return None
     if at > 0 and _DICTATED.search(one_line(message, MAX_MESSAGE)[:at]):
         return None
     # A short answer ("nasi goreng") only means something together with the question
@@ -258,8 +288,8 @@ def with_date(fact: dict, today: dt.date) -> str:
     return text
 
 
-def pick(facts: list[dict], message: str, limit: int, today: dt.date) -> list[str]:
-    """The facts for her prompt: all while there are few, else the ones that fit best."""
+def nearest(facts: list[dict], message: str, limit: int, today: dt.date) -> list[dict]:
+    """At most `limit` facts: the ones that share words with the message, then what is current."""
     def current(f: dict) -> int:
         if not f.get("event_date") or _YEARLY.search(f["fact"]):
             return 1
@@ -267,10 +297,14 @@ def pick(facts: list[dict], message: str, limit: int, today: dt.date) -> list[st
 
     def rank(f: dict) -> tuple:
         return alike(f["fact"], message, ""), current(f), f.get("source") != "chat", f["id"]
-    left = facts
-    if len(facts) > limit:
-        left = sorted(sorted(facts, key=rank, reverse=True)[:limit], key=lambda f: f["id"])
-    return [with_date(f, today) for f in left]
+    if len(facts) <= limit:
+        return facts
+    return sorted(sorted(facts, key=rank, reverse=True)[:limit], key=lambda f: f["id"])
+
+
+def pick(facts: list[dict], message: str, limit: int, today: dt.date) -> list[str]:
+    """Those facts as she reads them."""
+    return [with_date(f, today) for f in nearest(facts, message, limit, today)]
 
 
 # -- the worker -----------------------------------------------------------------------------
@@ -384,6 +418,33 @@ class Memory:
         else:
             log.info("Memory: saved a new fact (%d)", self.store.add_fact(fact, "chat", said_on, day))
         return True
+
+    def recall(self, message: str, facts: list[dict], past: list[dict], now: dt.datetime | None = None) -> list[str]:
+        """What she should have in mind for her reply to `message`. `past`: the chat so far."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        today = now.astimezone().date()
+        known = facts if _TELL_ALL.search(message) else []
+        if facts and not known and re.search(r"\w", message):
+            offered = [f for f in facts if f["fact"]]
+            if len(offered) > self.cfg.memory_facts:
+                offered = nearest(offered, message, self.cfg.memory_facts, today)
+            name, user = self.cfg.persona_name, self.cfg.user_name
+            before = past[-1]["content"] if past and past[-1]["role"] == "assistant" else ""
+            answer = self.llm.ask_json([
+                {"role": "system", "content": RECALL_PROMPT.format(name=name, user=user)},
+                {"role": "user", "content": RECALL_MESSAGE.format(
+                    known=numbered(offered), name=name, user=user, before=one_line(before, 300) or "(nothing)",
+                    message=one_line(message, MAX_MESSAGE))}], RECALL_SCHEMA)
+            ids = answer.get("use") if isinstance(answer, dict) else None
+            chosen = set((ids if isinstance(ids, list) else [])[:3])
+            known = [f for f in offered if f["id"] in chosen]
+        # The first message after a while: what just happened or is about to ("how did the interview go?")
+        last = dt.datetime.fromisoformat(past[-1]["created_at"]).replace(tzinfo=dt.timezone.utc) if past else None
+        if last is None or now - last > dt.timedelta(hours=3):
+            soon = [f for f in facts if f not in known and f.get("event_date") and not _YEARLY.search(f["fact"])
+                    and -2 <= (dt.date.fromisoformat(f["event_date"]) - today).days <= 1]
+            known = known + soon[:1]
+        return pick(known, message, self.cfg.memory_facts, today)
 
     def forget(self, message: str, session_id: str, past: list[dict]) -> list[str]:
         """Delete the saved facts `message` asks to forget. Returns them."""
