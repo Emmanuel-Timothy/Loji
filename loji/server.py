@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import re
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -18,19 +19,29 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 
-from .apps import AppError, Apps, make_apps
+from .apps import APPS_FILE, AppError, Apps, asks_for_app, make_apps, was_done
 from .attachments import MAX_BYTES, AttachmentError, read_all, render
 from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, SPOKEN_REMINDER, TOOLS_REMINDER,
-                      attachments_reminder, build_system_prompt, parse_reply)
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, SPOKEN_REMINDER,
+                      TOOLS_REMINDER, attachments_reminder, build_system_prompt, parse_reply, reply_language)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
 
 log = logging.getLogger("uvicorn.error")
+
+
+NOT_DONE = {"English": "I didn't actually get that done in {app} just now, sorry. Can you ask me once more?",
+            "Indonesian": "Maaf, yang barusan di {app} sebenarnya belum aku lakukan. Coba minta sekali lagi, ya?",
+            "Chinese": "抱歉，刚才在 {app} 里的操作其实没有完成。可以再说一次吗？"}
+
+
+def is_question(message: str) -> bool:
+    return bool(re.search(r"[?？]|^\s*(how|what|why|which|who|when|where|is|are|does|did|bagaimana|gimana|apa|kenapa|"
+                          r"cara|mana|berapa)\b", message, re.IGNORECASE))
 
 
 class FileIn(BaseModel):
@@ -188,6 +199,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             done = await run_in_threadpool(do_in_app, req)
         except AppError as e:
             return say(p["session_id"], f"That didn't work: {e}", "concerned")
+        if req["action"] == "close":     # always the last step; asked to go on, the model tries to close it again
+            return say(p["session_id"], done, "happy")
         asked = next((m["content"] for m in reversed(store.recent_messages(p["session_id"], cfg.history_messages))
                       if m["role"] == "user"), "")
         history = history_for_model(p["session_id"], asked, cfg.attachment_tokens)
@@ -246,11 +259,28 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
+            language = reply_language(body.message, cfg.user_name)
+            wanted = None if is_question(body.message) else asks_for_app(
+                body.message, app.state.apps.path if app.state.apps else APPS_FILE)
+            before = store.last_app_call()
+            claimed = False
+
+            def missing(r: RunResult) -> bool:
+                return (r.status == "completed" and not store.waiting_app_request()
+                        and not was_done(body.message, store.app_calls_since(before)))
             try:
-                result = await run_in_threadpool(app.state.hermes.start,
-                                                 message + TOOLS_REMINDER.format(user=cfg.user_name),
-                                                 system_prompt(tools=True),
-                                                 history)
+                result = await run_in_threadpool(
+                    app.state.hermes.start,
+                    message + TOOLS_REMINDER.format(user=cfg.user_name, language=language),
+                    system_prompt(tools=True), history)
+                if wanted and missing(result):
+                    # Small models sometimes copy an earlier "done" from the history without doing anything
+                    log.warning("Loji used no app tool for a request about %s. Asking once more.", wanted)
+                    result = await run_in_threadpool(
+                        app.state.hermes.start,
+                        message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
+                        system_prompt(tools=True), history)
+                    claimed = missing(result)
             except HermesUnavailable as e:
                 log.warning("%s. Answering without tools; start it with: hermes gateway", e)
             except HermesError as e:
@@ -258,6 +288,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 raise HTTPException(502, str(e))
             else:
                 store_user_message()
+                if claimed:
+                    return say(body.session_id, NOT_DONE[language if language in NOT_DONE else "English"].format(app=wanted),
+                               "flustered")
                 return finish(body.session_id, result, used_tools=True)
 
         messages = [{"role": "system", "content": system_prompt()}, *history,

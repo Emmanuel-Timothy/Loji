@@ -18,6 +18,12 @@ apps:
     aliases: [notes]
     open: notepad.exe
     ask_before_enter: false
+  - name: Sums
+    open: calc.exe
+    ask_before_enter: false
+  - name: Paper
+    open: paper.exe
+    ask_before_enter: false
   - name: Chat
     open: chat.exe
   - name: Chrome
@@ -31,7 +37,7 @@ apps:
 class FakeUI:
     def __init__(self):
         self.open, self.log, self.elements, self.focus = {}, [], [], None
-        self.title = "Untitled"
+        self.title, self.new_page, self.has_tabs = "Untitled", True, True
 
     def resolve(self, app):
         if app.name == "Sneaky":     # its Start menu entry really starts cmd
@@ -45,14 +51,35 @@ class FakeUI:
 
     def launch(self, app):
         self.log.append(("launch", app.name))
-        self.open[app.name] = len(self.open) + 1
+        if app.name not in self.open:
+            self.open[app.name] = len(self.open) + 1
+        elif self.new_page:
+            self._blank()
+
+    def new_tab(self, win):
+        self.log.append(("tab",))
+        if self.has_tabs and self.new_page:
+            self._blank()
+        return self.has_tabs
+
+    def _blank(self):
+        self.elements, self.title = [Element("Text", "document")], "Untitled - Notepad"
 
     def front(self, win): return True
     def look(self, win): return list(self.elements)
     def focused(self, win): return self.focus
     def click(self, win, e): self.log.append(("click", e.name))
-    def type(self, win, e, text, rep, enter): self.log.append(("type", e.name if e else None, text, rep, enter))
-    def key(self, win, key): self.log.append(("key", key))
+    def type(self, win, e, text, rep, enter):
+        self.log.append(("type", e.name if e else None, text, rep, enter))
+        if e:
+            e.value = text if rep else e.value + text
+        return True
+
+    def read(self, e): return e.value
+
+    def key(self, win, key):
+        self.log.append(("key", key))
+
     def close(self, win):
         self.log.append(("close", win.hwnd))
         return True
@@ -134,8 +161,8 @@ def test_look_click_type(t):
     assert '1. edit "Message"' in seen and "hello there" in seen and "hunter2" not in seen
     assert "Send" not in a.look_at_app("Notepad", find="bold") and '3. button "Bold"' in a.look_at_app("Notepad", "bold")
     a.click("Notepad", 3)
-    a.type_text("Notepad", "hi", 1, press_enter=True)
-    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi", False, True)]
+    a.type_text("Notepad", "hi", 1, press_enter=True)      # an empty untitled page is used as it is
+    assert ui.log[1:] == [("click", "Bold"), ("type", "Message", "hi", False, False)]     # no key press in Notepad
     with pytest.raises(AppError, match="password"):
         a.type_text("Notepad", "x", 5)
     with pytest.raises(AppError, match="not a text field"):
@@ -184,12 +211,100 @@ def test_enter_on_a_selected_risky_button_asks(t):
 def test_replacing_a_document_asks(t):
     a, ui, store = t
     ui.elements = [Element("Text", "document", value="my novel")]
+    a.open_app("Paper")
+    for args in ({}, {"replace": True}):      # without looking first
+        assert a.type_text("Paper", "x", **args).startswith("NOT DONE YET")
+        store.drop_unasked_app_requests()
+    ui.log.clear()
     a.open_app("Notepad")
-    a.look_at_app("Notepad")
-    assert a.type_text("Notepad", "x", replace=True).startswith("NOT DONE YET")
-    store.drop_unasked_app_requests()
-    a.type_text("Notepad", "x")
-    assert ui.log[-1] == ("type", "Text", "x", False, False)
+    assert a.type_text("Notepad", "x", add_to_existing=True).startswith("NOT DONE YET")
+    assert "after the text" in store.waiting_app_request()[1]["summary"] and len(ui.log) == 1
+
+
+def test_file_named_untitled_is_not_a_blank_page(t):
+    a, ui, _ = t
+    mine = ui.elements = [Element("Text", "document")]
+    ui.title, ui.has_tabs = "untitled ideas.txt - Notepad", False     # classic Notepad: a second window
+    a.open_app("Notepad")
+    assert "new page" in a.type_text("Notepad", "halo") and mine[0].value == ""
+    assert [x[0] for x in ui.log] == ["launch", "tab", "launch", "type"]
+
+
+@pytest.mark.parametrize("text", ["my novel", ""])
+@pytest.mark.parametrize("args", [{}, {"replace": True}])
+def test_open_notes_are_never_typed_into(t, text, args):
+    a, ui, store = t
+    mine = ui.elements = [Element("Text", "document", value=text)]
+    ui.title = "novel.txt - Notepad"
+    a.open_app("Notepad")
+    ui.new_page = False                        # e.g. a dialog came up instead
+    with pytest.raises(AppError, match="nothing was typed"):
+        a.type_text("Notepad", "x", **args)
+    ui.new_page = True
+    assert "new page" in a.type_text("Notepad", "halo", **args)
+    a.type_text("Notepad", " again")           # her own text: goes on, no third page
+    assert mine[0].value == text and ui.elements[0].value == "halo again"
+    assert [x[0] for x in ui.log] == ["launch", "tab", "launch", "tab", "type", "type"]
+
+
+def test_keys_that_change_text_ask_in_his_notes(t):
+    a, ui, store = t
+    ui.elements, ui.title = [Element("Text", "document", value="my novel")], "novel.txt - Notepad"
+    a.open_app("Notepad")
+    for key in ("enter", "ctrl+z", "ctrl+s", "tab"):
+        assert a.press_key("Notepad", key).startswith("NOT DONE YET")
+        store.drop_unasked_app_requests()
+    a.type_text("Notepad", "hers")
+    a.press_key("Notepad", "ctrl+z")
+    assert ui.log[-1] == ("key", "ctrl+z")
+    ui.elements[0].value = "changed by him"
+    a.press_key("Notepad", "ctrl+n")
+    assert ui.elements[0].value == "" and ("key", "ctrl+n") not in ui.log
+
+
+def test_waits_for_a_page_while_notepad_starts(t):
+    a, ui, _ = t
+    page, ui.elements, waits = Element("Text", "document"), [], []
+    a.sleep = lambda s: waits.append(s) or (len(waits) > 4 and setattr(ui, "elements", [page]))
+    a.open_app("Notepad")
+    a.type_text("Notepad", "halo")
+    assert page.value == "halo"
+
+
+def test_calculator_types_a_sum_and_sees_the_result(t):
+    a, ui, _ = t
+    ui.elements = [Element("Five", "button"), Element("Display is 19", "text")]
+    a.open_app("Sums")
+    assert "type_text" in a.look_at_app("Sums")
+    assert "Display is 19" in a.type_text("Sums", "12+7=", press_enter=True)
+    assert ui.log[-1] == ("type", None, "12+7=", False, False)       # Enter would add 7 again
+    assert "Display is 19" in a.press_key("Sums", "escape")
+
+
+def test_typing_that_does_not_arrive_is_tried_again(t):
+    a, ui, _ = t
+    ui.elements = [Element("Display is 0", "text")]
+    a.open_app("Sums")
+    assert "may not have arrived" in a.type_text("Sums", "12+7=")
+    assert len(ui.log) == 3                 # launch and two tries
+    def arrives(*args):
+        FakeUI.type(ui, *args)
+        ui.elements = [Element("Display is 19", "text")]
+    ui.type = arrives
+    assert "Display is 19" in a.type_text("Sums", "12+7=") and len(ui.log) == 4
+
+
+def test_core_answers_a_close_itself(tmp_path, t):
+    a, ui, _ = t
+    def close():
+        a.open_app("Chat")
+        a.close_app("Chat")
+        return "ok"
+    hermes, client = core(tmp_path, t, [close])
+    with client as c:
+        rid = c.post("/chat", json={"message": "close Chat"}).json()["pending_action"]["run_id"]
+        assert c.post("/chat/confirm", json={"run_id": rid, "approve": True}).json()["reply"] == "Closed Chat."
+        assert len(hermes.inputs) == 1
 
 
 def test_perform_only_if_nothing_changed(t):
@@ -284,3 +399,43 @@ def test_core_deny_and_switch_off(tmp_path, t):
         write_tools_switch(tmp_path / "loji.db", False)
         assert "switched off" in c.post("/chat/confirm", json={"run_id": rid, "approve": True}).json()["reply"]
         assert ui.log == [("launch", "Chat")] and store.waiting_app_request() is None
+
+
+def test_core_catches_a_claim_without_doing(tmp_path, t):
+    a, ui, _ = t
+    def only_open():
+        a.open_app("Notepad")
+        return "[emotion: happy]\nOpened and written!"
+    lie = lambda: "[emotion: happy]\nDone, I wrote it!"
+    def really():
+        a.open_app("Notepad")
+        a.type_text("Notepad", "halo")
+        return "[emotion: happy]\nWritten!"
+    hermes, client = core(tmp_path, t, [lie, really, only_open, lie, lambda: "It is an editor."])
+    with client as c:
+        def ask(m): return c.post("/chat", json={"message": m}).json()["reply"]
+        assert ask("open Notepad and write: halo") == "Written!" and ui.log[-1][2] == "halo"
+        assert "called no loji_apps tool that does this" in hermes.inputs[1] and "in English" in hermes.inputs[1]
+        assert ask("buka Notepad dan tulis: beli susu").startswith("Maaf")      # only opened, then nothing: say so
+        assert ask("how do I use Notepad?") == "It is an editor."              # a question may be answered
+        assert not hermes.steps
+
+
+def test_no_second_run_when_no_app_was_asked_for(tmp_path, t):
+    hermes, client = core(tmp_path, t, [lambda: "A poem"])
+    with client as c:
+        assert c.post("/chat", json={"message": "write me a poem"}).json()["reply"] == "A poem"
+
+
+def test_reply_language():
+    from loji.persona import reply_language
+    for m, lang in [("open Notepad and write: halo from Loji", "English"), ("buka kalkulator", "Indonesian"),
+                    ("buka Notepad dan tulis: beli susu dan roti", "Indonesian"), ("打开计算器", "Chinese"),
+                    ("use Calculator to work out 12 + 7", "English"), ("weather in Jakarta?", "English")]:
+        assert reply_language(m, "Timothy") == lang, m
+    assert "Timothy's message" in reply_language("Spotify", "Timothy")
+
+
+def test_a_file_without_words_keeps_the_language_of_the_conversation():
+    from loji.persona import reply_language
+    assert "have been speaking" in reply_language("  ", "Timothy")

@@ -30,6 +30,8 @@ user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wt.HWND, wt.UINT], wt
 user32.GetForegroundWindow.restype = wt.HWND
 user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wt.POINT], wt.HWND
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wt.UINT, wt.UINT,
+                                      ctypes.POINTER(ctypes.c_size_t)]
 user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 for _f in ("IsWindow", "IsWindowVisible", "IsWindowEnabled", "IsIconic", "SetForegroundWindow", "BringWindowToTop"):
     getattr(user32, _f).argtypes = [wt.HWND]
@@ -38,6 +40,8 @@ user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
 
+# Tooltips and menus are windows of their own. They are read along with the app, never taken for the app itself.
+POPUPS = {"#32768", "tooltips_class32", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge"}
 ULONG_PTR = ctypes.c_size_t
 
 
@@ -152,6 +156,20 @@ def _enum(fn, *args) -> list[int]:
     return found
 
 
+@limited(5)
+def _app_id(hwnd: int) -> str:
+    from win32com.propsys import propsys, pscon
+    store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
+    return store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() or ""
+
+
+def _message(hwnd: int, msg: int, wparam: int = 0, lparam: int = 0) -> int:
+    result = ctypes.c_size_t()
+    if not user32.SendMessageTimeoutW(hwnd, msg, wparam, lparam, 2, 5000, ctypes.byref(result)):
+        raise AppError("The app isn't responding, so the text may not be there. Call look_at_app to check.")
+    return result.value
+
+
 def package_of(exe: str) -> str:
     """C:\\Program Files\\WindowsApps\\Name_1.2_x64__publisher\\x.exe -> name_publisher"""
     parts = PureWindowsPath(exe).parts
@@ -247,6 +265,22 @@ class WinUI:
             pass
         return False
 
+    def _package_runs(self, hwnd: int, app: App) -> bool:
+        """A minimised Store app leaves its frame, but the frame still carries the app's ID."""
+        try:
+            package = _app_id(hwnd).split("!")[0].lower()
+        except AppError:
+            return False
+        if not package:
+            return False
+        for p in psutil.process_iter():
+            try:
+                if package_of(p.exe()) == package and self._belongs(p.pid, app):
+                    return True
+            except (psutil.Error, OSError):
+                continue
+        return False
+
     def windows(self, app: App) -> list[Window]:
         """Open windows of the app, front one first."""
         out = []
@@ -254,14 +288,20 @@ class WinUI:
             title = _text(user32.GetWindowTextW, hwnd)
             if not title or not user32.IsWindowVisible(hwnd):
                 continue
+            if _text(user32.GetClassNameW, hwnd) in POPUPS:
+                continue
+            minimised = bool(user32.IsIconic(hwnd))
             cloaked = wt.DWORD()     # suspended, or on another virtual desktop
             dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
-            if cloaked.value:
+            if cloaked.value and not minimised:
                 continue
             pids = {_pid(hwnd)}
             if _text(user32.GetClassNameW, hwnd) == "ApplicationFrameWindow":
                 # Store apps are drawn inside a frame that belongs to another process
                 pids = {_pid(h) for h in _enum(user32.EnumChildWindows, hwnd)} - pids
+                if minimised and not pids and self._package_runs(hwnd, app):
+                    out.append(Window(hwnd, title))
+                    continue
             if any(self._belongs(p, app) for p in pids):
                 out.append(Window(hwnd, title))
         return out
@@ -303,6 +343,9 @@ class WinUI:
     def look(self, win: Window) -> list[Element]:
         import comtypes.client
         from comtypes.gen import UIAutomationClient as U
+        if user32.IsIconic(win.hwnd):    # a minimised window has nothing to read
+            self.front(win)
+            time.sleep(0.7)
         uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
         cache = uia.CreateCacheRequest()
         for p in (P_TYPE, P_NAME, P_ID, P_PASSWORD, P_VALUE):
@@ -311,8 +354,8 @@ class WinUI:
                                       uia.CreatePropertyCondition(P_ENABLED, True))
         roots = [win.hwnd]
         pid = _pid(win.hwnd)
-        roots += [h for h in _enum(user32.EnumWindows)     # open classic menus are windows of their own
-                  if _text(user32.GetClassNameW, h) == "#32768" and user32.IsWindowVisible(h) and _pid(h) == pid]
+        roots += [h for h in _enum(user32.EnumWindows)     # open menus
+                  if _text(user32.GetClassNameW, h) in POPUPS and user32.IsWindowVisible(h) and _pid(h) == pid]
         out = []
         for hwnd in roots:
             found = uia.ElementFromHandle(hwnd).FindAllBuildCache(4, cond, cache)   # 4 = descendants
@@ -346,12 +389,22 @@ class WinUI:
         p = el.GetCurrentPattern(number)
         return p.QueryInterface(interface) if p else None
 
-    def _document_text(self, el, U) -> str:
+    def _document_text(self, el, U, limit: int = 1000) -> str:
         try:
             p = self._pattern(el, TEXT, U.IUIAutomationTextPattern)
-            return (p.DocumentRange.GetText(1000) or "") if p else ""
+            return (p.DocumentRange.GetText(limit) or "") if p else ""
         except Exception:
             return ""
+
+    @limited(20)
+    def read(self, e: Element) -> str:
+        """Everything in a text field right now."""
+        return self._read(e)
+
+    def _read(self, e: Element) -> str:
+        from comtypes.gen import UIAutomationClient as U
+        text = self._document_text(e.ref, U, -1) or str(e.ref.GetCurrentPropertyValue(P_VALUE) or "")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
 
     @staticmethod
     def _check_same(e: Element) -> None:
@@ -388,31 +441,124 @@ class WinUI:
         user32.SetCursorPos(pt.x, pt.y)
         _send([INPUT(0, _U(mi=MOUSEINPUT(dwFlags=f))) for f in (2, 4)])
 
-    @limited(60)
-    def type(self, win: Window, e: Element | None, text: str, replace_all: bool, enter: bool) -> None:
-        self._need_front(win)
+    @limited(240)
+    def type(self, win: Window, e: Element | None, text: str, replace_all: bool, enter: bool) -> bool:
+        """True if the text was read back and is right. Wrong text raises, before Enter is pressed."""
+        if not user32.IsWindow(win.hwnd):
+            raise AppError("That window is gone, so nothing was typed. Call open_app again.")
         if not user32.IsWindowEnabled(win.hwnd):
             raise AppError("The app is showing a dialog. Call look_at_app to see it.")
+        field = 0
         if e:
             self._check_same(e)
+            field = self._native_field(win, e)
+        if field:
+            self.front(win)     # only so he can see it: the text goes to this one field, wherever the keyboard is
+            checked = self._insert(field, e, text, replace_all)
+        else:
+            self._need_front(win)
+            checked = self._type_keys(win, e, text, replace_all)
+        if enter and field:
+            self._need_front(win)
             e.ref.SetFocus()
-            time.sleep(0.1)
-            if not e.ref.CurrentHasKeyboardFocus and e.kind == "edit":
-                raise AppError("That field doesn't accept typing right now.")
-            if replace_all:
-                _send(_combo("ctrl", ord("A")) + _key("delete"))
-            else:
-                _send(_combo("ctrl", VK["end"], EXTENDED))
-        for i in range(0, len(text), 20):    # small pieces, checking each time that the window is still in front
-            if not self._is_front(win.hwnd):
-                raise AppError(f"Another window came to the front, so typing stopped after {i} characters.")
-            _send([k for c in text[i:i + 20] for k in _char(c)])
-            time.sleep(0.03)
         if enter:
             time.sleep(0.15)
             if not self._is_front(win.hwnd):
                 raise AppError("Another window came to the front, so Enter was not pressed.")
             _send(_key("enter"))
+            time.sleep(0.15)
+        return checked
+
+    @staticmethod
+    def _native_field(win: Window, e: Element) -> int:
+        """The field's own window handle, for classic text boxes such as Notepad's page. 0 for all others."""
+        hwnd = e.ref.CurrentNativeWindowHandle or 0
+        if not hwnd or user32.GetAncestor(hwnd, 2) != win.hwnd:
+            return 0
+        name = _text(user32.GetClassNameW, hwnd).lower()
+        return hwnd if name == "edit" or name.startswith("richedit") else 0
+
+    def _insert(self, field: int, e: Element, text: str, replace_all: bool) -> bool:
+        """Hand over the whole text at once, without the keyboard, so nothing can garble or misplace it."""
+        before = "" if replace_all else self._read(e)
+        end = _message(field, 0x0E)                                         # WM_GETTEXTLENGTH
+        _message(field, 0xB1, *((0, -1) if replace_all else (end, end)))    # EM_SETSEL
+        buf = ctypes.create_unicode_buffer(text.replace("\n", "\r\n"))
+        _message(field, 0xC2, 1, ctypes.addressof(buf))                     # EM_REPLACESEL, can be undone
+        checked, now = self._arrived(e, before + text)
+        if not checked:
+            raise AppError(f"The text didn't arrive correctly in the app. It now ends with: "
+                           f"...{now[-len(text) - 20:]!r}. Tell Timothy it went wrong.")
+        return True
+
+    @staticmethod
+    def _focus_content(win: Window) -> None:
+        """A Store app that was just opened or restored can have the focus on its frame, which ignores typing."""
+        import comtypes
+        import comtypes.client
+        from comtypes.gen import UIAutomationClient as U
+        for h in _enum(user32.EnumChildWindows, win.hwnd):
+            if _text(user32.GetClassNameW, h) == "Windows.UI.Core.CoreWindow":
+                try:
+                    uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+                    uia.ElementFromHandle(h).SetFocus()
+                    time.sleep(0.1)
+                except comtypes.COMError:
+                    pass
+                return
+
+    def _arrived(self, e: Element, wanted: str) -> tuple[bool, str]:
+        now = ""
+        for _ in range(10):
+            time.sleep(0.1)
+            now = self._read(e)
+            if now.rstrip("\n") == wanted.rstrip("\n"):
+                return True, now
+        return False, now
+
+    def _type_keys(self, win: Window, e: Element | None, text: str, replace_all: bool) -> bool:
+        before = "" if replace_all or not e else self._read(e)
+        if not e:
+            self._focus_content(win)
+        for gap in (0.03, 0.08):     # a busy PC can garble keys: once more, slower
+            if e:
+                e.ref.SetFocus()
+                time.sleep(0.1)
+                if not e.ref.CurrentHasKeyboardFocus and e.kind == "edit":
+                    raise AppError("That field doesn't accept typing right now.")
+                if replace_all or gap > 0.03:
+                    _send(_combo("ctrl", ord("A")) + _key("delete"))
+                else:
+                    _send(_combo("ctrl", VK["end"], EXTENDED))
+                time.sleep(0.05)
+            for i, c in enumerate(text):
+                if not self._is_front(win.hwnd):
+                    raise AppError(f"Another window came to the front, so typing stopped after {i} characters.")
+                _send(_char(c))
+                time.sleep(gap)
+            if not e:
+                return False
+            checked, now = self._arrived(e, before + text)
+            # Some fields can't be read. Only a text that did change and is wrong is an error.
+            if checked or now == before or text.strip() in now:
+                return checked
+            if before.strip() or "\n" in text or e.kind != "edit":     # not hers to clear, or Enter may have sent it
+                break
+        raise AppError(f"The text came out wrong in the app. It now ends with: ...{now[-len(text) - 20:]!r}. "
+                       "Tell Timothy it went wrong.")
+
+    @limited(15)
+    def new_tab(self, win: Window) -> bool:
+        """Press the app's own "new tab" button. False if it has none (the classic Notepad)."""
+        import comtypes.client
+        from comtypes.gen import UIAutomationClient as U
+        uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+        el = uia.ElementFromHandle(win.hwnd).FindFirst(4, uia.CreatePropertyCondition(P_ID, "AddButton"))
+        p = self._pattern(el, INVOKE, U.IUIAutomationInvokePattern) if el else None
+        if not p:
+            return False
+        p.Invoke()
+        return True
 
     @limited(10)
     def key(self, win: Window, key: str) -> None:

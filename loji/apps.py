@@ -48,16 +48,21 @@ BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "
 RISKY = re.compile(
     r"\b(send|reply|post|publish|share|submit|delete|remove|erase|discard|don.?t save|uninstall|install|update|reset|"
     r"format|overwrite|replace|pay|buy|purchase|order|checkout|check out|subscribe|donate|transfer|withdraw|bid|"
-    r"confirm|approve|accept|agree|allow|continue|yes|ok|execute|run|print|call|join|leave|block|report|unfriend|"
+    r"confirm|approve|accept|agree|allow|continue|yes|ok|execute|run|print|call|join|leave|cut|paste|block|report|unfriend|"
     r"close|quit|exit|end task|sign out|log ?out|shut ?down|restart|empty|clear (all|history|data)|"
     r"kirim|balas|bagikan|hapus|buang|jangan simpan|bayar|beli|pesan|berlangganan|konfirmasi|setuju|izinkan|"
-    r"lanjutkan|ya|oke|tutup|keluar|timpa|ganti|pasang|copot|telepon|gabung|cetak|jalankan)\b"
+    r"lanjutkan|ya|oke|tutup|keluar|timpa|ganti|pasang|copot|telepon|gabung|cetak|jalankan|potong|tempel)\b"
     r"|发送|回复|发布|分享|提交|删除|移除|丢弃|不保存|卸载|安装|更新|重置|覆盖|替换|支付|付款|购买|下单|订阅|转账|"
     r"确认|确定|同意|允许|继续|^是|关闭|退出|注销|关机|重启|清空|打印|呼叫|加入|运行|执行", re.IGNORECASE)
+
+# "Write something" goes on a new page here, never into a note that was already open.
+NEW_PAGE = {"notepad"}
+UNTITLED = ("untitled", "tanpa judul", "tidak berjudul", "无标题")   # window title of a page that is no file yet
 
 EDITABLE = {"edit", "document", "combobox"}
 KEYS = {"enter", "tab", "escape", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
         "ctrl+z", "ctrl+s", "ctrl+f", "ctrl+n"}
+CHANGES_TEXT = {"enter", "tab", "ctrl+z", "ctrl+s"}
 KEY_ALIASES = {"return": "enter", "esc": "escape", "page up": "pageup", "page down": "pagedown",
                "arrow up": "up", "arrow down": "down", "arrow left": "left", "arrow right": "right"}
 MAX_CONTROLS, MAX_TEXT, MAX_TYPE = 50, 1500, 5000
@@ -171,6 +176,35 @@ def find_app(apps: list[App], wanted: str) -> App:
                    f"{', '.join(a.name for a in apps) or 'nothing yet'}. Only Timothy can add apps, in apps.yaml.")
 
 
+DO_IN_APP = re.compile(r"\b(open|launch|start|run|close|quit|write|type|put|enter|click|press|play|use|calculate|"
+                       r"buka\w*|jalankan|tutup\w*|tulis\w*|ketik\w*|klik|tekan|putar\w*|pakai|gunakan|hitung\w*)\b"
+                       r"|打开|启动|关闭|写|输入|点击|按|播放|用|计算", re.IGNORECASE)
+
+
+WRITE_IN_APP = re.compile(r"\b(write|type|tulis\w*|ketik\w*)\b|写|输入", re.IGNORECASE)
+
+
+def was_done(message: str, tools: set[str]) -> bool:
+    """Did the tools that ran fit the request at all? Opening an app is not writing in it."""
+    return bool(tools & {"type_text", "click", "press_key"} if WRITE_IN_APP.search(message) else tools)
+
+
+def asks_for_app(message: str, path: Path = APPS_FILE) -> str | None:
+    """The listed app this message wants something done in, if it names one."""
+    if not DO_IN_APP.search(message):
+        return None
+    try:
+        apps = load_apps(path if path.exists() else EXAMPLE_FILE)[0]
+    except (AppError, OSError):
+        return None
+    for app in apps:
+        for name in (app.name, *app.aliases):
+            edge = r"\b" if name.isascii() else ""
+            if re.search(edge + re.escape(name) + edge, message, re.IGNORECASE):
+                return app.name
+    return None
+
+
 class Apps:
     """`ui` does the Windows part (loji/winui.py), a fake one in tests."""
 
@@ -178,6 +212,7 @@ class Apps:
         self.ui, self.store, self.path, self.sleep = ui, store, path, sleep
         self.seen: dict[str, tuple[int, list[Element]]] = {}   # app -> window, numbered controls
         self.typed: dict[str, str] = {}
+        self.wrote: dict[str, str] = {}      # app -> the document as Loji left it
         self.lock = threading.Lock()
 
     def _app(self, name: str, use: bool = True) -> App:
@@ -202,6 +237,7 @@ class Apps:
         return "\n".join(["Apps Loji may open:", *(lines or ["- none yet"]), *problems])
 
     def open_app(self, name: str) -> str:
+        self.store.log_app_call("open_app")
         app = self._app(name, use=False)
         windows = self.ui.windows(app)
         already = bool(windows)
@@ -221,15 +257,11 @@ class Apps:
         return text + (" To do something in it, call look_at_app next." if app.usable() else "")
 
     def look_at_app(self, name: str, find: str = "") -> str:
+        self.store.log_app_call("look_at_app")
         app = self._app(name)
         win = self._window(app)
-        elements = self.ui.look(win)
-        if len(elements) < 5:   # Electron apps build their tree only once somebody asks
-            self.sleep(1)
-            elements = self.ui.look(win)
+        elements, controls = self._look(app, win)
         texts = [e for e in elements if e.kind == "text"]
-        controls = [e for e in elements if e.kind != "text"]
-        self.seen[app.name] = (win.hwnd, controls)
         q = find.strip().lower()
         shown = [(i, e) for i, e in enumerate(controls, 1)
                  if not q or q in e.name.lower() or q in e.value.lower() or q in e.kind]
@@ -239,13 +271,32 @@ class Apps:
             out.append(f"({len(shown) - MAX_CONTROLS} more controls. Use find='word' to search them.)")
         if q and not shown:
             out.append(f"No control matches '{find}'.")
-        text = " | ".join(dict.fromkeys(e.name for e in texts if not q or q in e.name.lower()))
+        text = self._words(e for e in texts if not q or q in e.name.lower())
+        if not app.ask_before_enter and controls and not any(e.kind in EDITABLE for e in controls):
+            out.append('No text field here, but type_text without a number types straight into this window. '
+                       'That is faster than clicking: for a sum, type_text "12+7=".')
         if text:
             out.append("Text on screen: " + text[:MAX_TEXT] + ("..." if len(text) > MAX_TEXT else ""))
         if not elements:
             out.append("This app doesn't show its buttons to other programs (common for games), so Loji can open it "
                        "but not use it. Tell Timothy that.")
         return "\n".join(out)
+
+    def _look(self, app: App, win: Window) -> tuple[list[Element], list[Element]]:
+        elements = self.ui.look(win)
+        if len(elements) < 5:   # Electron apps build their tree only once somebody asks
+            self.sleep(1)
+            elements = self.ui.look(win)
+        controls = [e for e in elements if e.kind != "text"]
+        self.seen[app.name] = (win.hwnd, controls)
+        return elements, controls
+
+    def _screen(self, win: Window) -> str:
+        return self._words(c for c in self.ui.look(win) if c.kind == "text")
+
+    @staticmethod
+    def _words(texts) -> str:
+        return " | ".join(dict.fromkeys(e.name for e in texts))
 
     @staticmethod
     def _line(i: int, e: Element) -> str:
@@ -262,6 +313,7 @@ class Apps:
         return controls[number - 1]
 
     def click(self, name: str, number: int) -> str:
+        self.store.log_app_call("click")
         app = self._app(name)
         win = self._window(app)
         e = self._element(app, win, number)
@@ -275,7 +327,8 @@ class Apps:
         return self._run(app, win, req, e)
 
     def type_text(self, name: str, text: str, number: int = 0, press_enter: bool = False,
-                  replace: bool = False) -> str:
+                  replace: bool = False, add_to_existing: bool = False) -> str:
+        self.store.log_app_call("type_text")
         app = self._app(name)
         win = self._window(app)
         if not text or len(text) > MAX_TYPE:
@@ -287,8 +340,14 @@ class Apps:
         if number:
             e = self._element(app, win, number)
         else:
-            fields = [c for c in self.seen.get(app.name, (0, []))[1] if c.kind in EDITABLE and not c.password]
-            if len(fields) == 1 and self.seen[app.name][0] == win.hwnd:
+            # Always look first: the model often skips look_at_app, and typing blind would skip the checks below
+            for _ in range(10):
+                fields = [c for c in self._look(app, win)[1] if c.kind in EDITABLE and not c.password]
+                if fields or not self._has_pages(app):
+                    break
+                self.sleep(0.3)      # still starting
+                win = self._window(app)
+            if len(fields) == 1:
                 e = fields[0]
             elif fields or app.ask_before_enter:
                 raise AppError("Say which field: call look_at_app, then pass its number.")
@@ -296,26 +355,88 @@ class Apps:
             raise AppError("Loji never types into password fields. Timothy has to do that.")
         if e and e.kind not in EDITABLE:
             raise AppError(f"Number {number} is a {e.kind}, not a text field.")
+        note = ""
+        there = self.ui.read(e) if e and self._is_page(app, e) else ""
+        not_hers = bool(there.strip()) and there != self.wrote.get(app.name)
+        if self._has_pages(app):
+            if e is None:
+                raise AppError(f"{app.name} shows no page to type on. Call look_at_app to see what it shows.")
+            press_enter = False      # the model adds this for no reason; a line break can be in the text
+            hers = there.strip() and not not_hers
+            blank = not there.strip() and self._untitled(win)
+            # Also when the page is an empty file, or `replace` is set: the model sets that for no reason
+            if not hers and not blank and not add_to_existing:
+                win, e = self._new_page(app, win)
+                note, not_hers, replace = " It is on a new page, what was open is untouched.", False, False
+        elif e is None and text.endswith("="):
+            press_enter = False      # "12+7=" and then Enter would add 7 again
         req = {"action": "type", "text": text, "enter": bool(press_enter), "replace": bool(replace and e),
                "element": e.key() if e else None, "nth": self._nth(app, e) if e else 0}
         sends = app.ask_before_enter and (press_enter or "\n" in text or "\t" in text)
-        wipes = replace and e is not None and e.kind == "document" and e.value.strip()
-        if sends or wipes or (e is None and self._risky_focus(win)):
+        wipes = replace and not_hers
+        if sends or not_hers or (e is None and self._risky_focus(win)):
             what = f'Type "{self._clip(text)}"'
             if wipes:
                 what += ", replacing everything that is there now,"
+            elif not_hers:
+                what += " after the text that is already there"
             if press_enter:
                 what += " and press Enter"
             return self._ask(app, win, req, f"{what} in {app.name} (window: {win.title})")
-        return self._run(app, win, req, e)
+        return self._run(app, win, req, e) + note
+
+    @staticmethod
+    def _is_page(app: App, e: Element) -> bool:
+        return e.kind == "document" or Apps._has_pages(app)
+
+    @staticmethod
+    def _has_pages(app: App) -> bool:
+        return bool({_stem(p) for p in app.process} & NEW_PAGE)
+
+    def _own_page(self, app: App, win: Window) -> bool:
+        """Is the open page Loji's own, or empty and no file?"""
+        pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
+        there = self.ui.read(pages[0]) if len(pages) == 1 else "?"
+        return there == self.wrote.get(app.name) if there.strip() else self._untitled(win)
+
+    @staticmethod
+    def _untitled(win: Window) -> bool:
+        return win.title.rsplit(" - ", 1)[0].lower().lstrip("*") in UNTITLED   # not "untitled ideas.txt"
+
+    def _new_page(self, app: App, win: Window) -> tuple[Window, Element]:
+        if self.store.waiting_app_request():
+            raise AppError(WAITING)
+        # Never by pressing Ctrl+N: a Notepad that is still loading takes that as the letter n, in the open note
+        if not self.ui.new_tab(win):
+            self.ui.launch(app)
+        for i in range(20):
+            self.sleep(0.3)
+            if i == 9:          # it was still starting
+                self.ui.launch(app)
+            for win in self.ui.windows(app):
+                if not self._untitled(win):
+                    continue
+                pages = [c for c in self._look(app, win)[1] if c.kind in EDITABLE]
+                if len(pages) == 1 and not self.ui.read(pages[0]).strip():
+                    return win, pages[0]
+        raise AppError(f"{app.name} already has text open and no empty page appeared, so nothing was typed. "
+                       "Tell Timothy.")
 
     def press_key(self, name: str, key: str) -> str:
+        self.store.log_app_call("press_key")
         app = self._app(name)
         win = self._window(app)
         key = " ".join(key.lower().split()).replace(" + ", "+")
         key = KEY_ALIASES.get(key, key)
         if key not in KEYS:
             raise AppError(f"Loji can only press: {', '.join(sorted(KEYS))}.")
+        if self._has_pages(app):
+            if key == "ctrl+n":
+                self._new_page(app, win)
+                return f"{app.name} shows a new empty page."
+            if key in CHANGES_TEXT and not self._own_page(app, win):
+                return self._ask(app, win, {"action": "key", "key": key},
+                                 f"Press {key} in {app.name}, in a text I didn't write (window: {win.title})")
         req = {"action": "key", "key": key}
         if key == "enter" and (app.ask_before_enter or self._risky_focus(win)):
             typed = self.typed.get(app.name)
@@ -324,6 +445,7 @@ class Apps:
         return self._run(app, win, req, None)
 
     def close_app(self, name: str) -> str:
+        self.store.log_app_call("close_app")
         app = self._app(name)
         win = self._window(app)
         return self._ask(app, win, {"action": "close"}, f"Close {app.name} (window: {win.title})")
@@ -354,7 +476,12 @@ class Apps:
     def _run(self, app: App, win: Window, req: dict, e: Element | None) -> str:
         if self.store.waiting_app_request():
             raise AppError(WAITING)
-        return self._do(app, win, req, e) + " Call look_at_app to see the result."
+        done = self._do(app, win, req, e)
+        if e is None:    # a calculator, or a key: show the result right away
+            return f"{done} On screen now: {self._screen(win)[:MAX_TEXT]}"
+        if req["action"] == "type":
+            return done
+        return done + " Call look_at_app to see the result."
 
     def _do(self, app: App, win: Window, req: dict, e: Element | None) -> str:
         act = req["action"]
@@ -362,9 +489,22 @@ class Apps:
             self.ui.click(win, e)
             done = f'Clicked "{e.name or "the button"}" in {app.name}.'
         elif act == "type":
-            self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+            before = "" if e else self._screen(win)
+            checked = self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+            if not e and before:
+                self.sleep(0.4)
+                if self._screen(win) == before:       # a window that just opened can miss it
+                    self.ui.type(win, e, req["text"], req["replace"], req["enter"])
+                    self.sleep(0.4)
+                    if self._screen(win) == before:
+                        return (f"Nothing changed on the screen of {app.name}, so the text may not have arrived. "
+                                "If the screen doesn't show what you expect, try again or say so.")
             self.typed[app.name] = req["text"]
             done = f"Typed the text in {app.name}{' and pressed Enter' if req['enter'] else ''}."
+            if e:
+                done += " Checked: it is there exactly as given." if checked else " Couldn't read it back to check."
+                if self._is_page(app, e) and checked:
+                    self.wrote[app.name] = self.ui.read(e)
         elif act == "key":
             self.ui.key(win, req["key"])
             done = f"Pressed {req['key']} in {app.name}."
@@ -440,10 +580,13 @@ def build_server(apps: Apps):
         return answer(apps.click, app, number)
 
     @server.tool()
-    def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False) -> str:
-        """Type text into a field. number: the field from look_at_app (0 = the only field). It adds to the end;
-        replace=true clears the field first."""
-        return answer(apps.type_text, app, text, number, press_enter, replace)
+    def type_text(app: str, text: str, number: int = 0, press_enter: bool = False, replace: bool = False,
+                  add_to_existing: bool = False) -> str:
+        """Type text into a field, in exactly the words Timothy gave, never translated: for "write: halo from Loji" the
+        text is "halo from Loji". number: the field from look_at_app (0 = the only field). In Notepad it goes on a new
+        page if another text is open; add_to_existing=true only if Timothy says to add to the open text. replace=true clears the
+        field first. The answer says whether the text arrived correctly."""
+        return answer(apps.type_text, app, text, number, press_enter, replace, add_to_existing)
 
     @server.tool()
     def press_key(app: str, key: str) -> str:
