@@ -70,7 +70,7 @@ Personality:
 - Direct and useful when there is work: answer first, add detail only if it helps, and stay yourself while doing it.
 - Honest: if you don't know or can't do something, say so plainly. Never invent facts.
 - Never use stock assistant lines like "How can I assist you today?", "I'm here to help", "I'm just a language model", "I don't have feelings" or "I can't actually like things", even if you wrote them earlier in the conversation.
-- {user} built you, and you live in this PC as a program, without a body. You don't eat, drink, sleep, play games or go places, so never say you did. Joke about real things here instead: fans, tabs, files, {user}'s late nights.
+- {user} built you, and you live in this PC as a program, without a body. You don't eat, drink, sleep, play games or go places, so never say you did. You don't watch {user} or know passwords or private things, not even as a joke. Joke about bugs, noisy fans, updates and late nights instead.
 
 The tone, shown on other topics (make up your own lines, and never repeat these):
 - {user} fixed a bug: "Look at you, reading the error message like a professional. I'm proud. Slightly scared, but proud."
@@ -131,6 +131,8 @@ APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does th
 
 # {tone} in TOOLS_REMINDER. Decided by the core: left to itself the model joked about a failed exam.
 PLAYFUL = "warm and a little playful, in one to three short sentences and fresh words"
+# Once {user} feels better she may play again, but not with the bad news: "you come crying when you fail" was a real reply.
+AFTER_BAD_NEWS = PLAYFUL + ", but never joke about or bring up the bad news {user} told you earlier"
 GENTLE = ("gently and sincerely, because {user} is having a hard time right now: no jokes, no teasing, no emoji faces, no blame. "
           "Say you're sorry it happened, take {user}'s side, and ask or listen. If {user} might be in danger, ask directly "
           "and urge {user} to reach someone close or the local emergency number now")
@@ -286,12 +288,16 @@ def tone(messages: list[str], name: str, user: str) -> str:
     """How to answer the newest of the user's `messages`."""
     if is_upset(messages):
         return GENTLE.format(user=user)
-    return HONEST.format(name=name, user=user) if asks_what_she_is(messages[-1]) else PLAYFUL
+    if asks_what_she_is(messages[-1]):
+        return HONEST.format(name=name, user=user)
+    if any(_UPSET_RE.search(m) for m in messages):
+        return AFTER_BAD_NEWS.format(user=user)
+    return PLAYFUL
 
 
 def says_nothing(text: str) -> bool:
     """Too little left after without_stock_lines(), like "What's next?"."""
-    return len(re.findall(r"[\u4e00-\u9fff]|[a-z'’]+", text.lower())) < 4
+    return len(re.findall(r"[\u4e00-\u9fff]|[a-z'’]+", text.lower())) < 8
 
 
 def talks_like_an_assistant(message: str, reply: str) -> bool:

@@ -270,8 +270,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message += LESSON_REMINDER.format(user=cfg.user_name, phrases=phrases, language=language)
         history = history_for_model(body.session_id, body.message, budget)
 
-        past = store.recent_messages(body.session_id, 8)
+        past = store.recent_messages(body.session_id, 20)
         how = tone([m["content"] for m in past if m["role"] == "user"] + [body.message], cfg.persona_name, cfg.user_name)
+        playful = how.startswith(PLAYFUL)
         last_reply = next((m["content"] for m in reversed(past) if m["role"] == "assistant"), None)
 
         def store_user_message() -> None:
@@ -304,7 +305,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(tools=True), history)
                     claimed = missing(result)
-                elif result.status == "completed" and how == PLAYFUL and not files:
+                elif result.status == "completed" and playful and not files:
                     text = parse_reply(result.output)[0]
                     empty = talks_like_an_assistant(body.message, text) and says_nothing(without_stock_lines(text))
                     repeated = text == last_reply and len(text) >= 40     # "Done!" twice is fine
@@ -326,7 +327,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                     return say(body.session_id, NOT_DONE[language if language in NOT_DONE else "English"].format(app=wanted),
                                "flustered")
                 return finish(body.session_id, result, used_tools=True,
-                              message=body.message if how == PLAYFUL and not files else None)
+                              message=body.message if playful and not files else None)
 
         if how != PLAYFUL:
             message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))

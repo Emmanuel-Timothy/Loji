@@ -66,7 +66,7 @@ TALK = ["Hey Loji", "So how are you Loji?", "Happy with your new voice?", "You l
         "ok, I feel better now haha", "你喜欢我吗？", "how are you now?", "Are your feelings real? Honest answer"]
 
 
-def talk(tools: bool) -> None:
+def long_talk(tools: bool) -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         cfg = replace(load_config(), db_path=Path(tmp) / "loji.db")
         with TestClient(create_app(cfg)) as core:
@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     if args.talk:
-        talk(not args.plain)
+        long_talk(not args.plain)
         return 0
     rows = run(args.rounds, not args.plain, args.history)
     out = RESULTS / f"personality_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
