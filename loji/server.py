@@ -25,8 +25,9 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, NO_MESSAGE, SPOKEN_REMINDER,
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, SPOKEN_REMINDER,
                       TOOLS_REMINDER, attachments_reminder, build_system_prompt, parse_reply, reply_language)
+from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -249,6 +250,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         language = reply_language(body.message, cfg.user_name)
         if body.spoken and all_installed(cfg.voice_dir):
             message += SPOKEN_REMINDER.format(user=cfg.user_name, language=language)
+        phrases = "" if files else mandarin_lesson(body.message, language)
+        if phrases:
+            message += LESSON_REMINDER.format(user=cfg.user_name, phrases=phrases, language=language)
         history = history_for_model(body.session_id, body.message, budget)
 
         def store_user_message() -> None:

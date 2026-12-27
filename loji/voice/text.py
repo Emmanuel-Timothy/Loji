@@ -11,6 +11,8 @@ adalah akan sudah udah belum bisa mau ingin untuk dengan apa siapa kapan kenapa 
 karena kalau jika tapi tetapi atau lagi saja aja banget sekali sangat lebih seperti jadi biar supaya dong sih kok nih
 deh ya iya halo hai selamat pagi siang sore malam terima kasih makasih tolong maaf baik senang sayang kangen rindu
 hari sekarang nanti besok kemarin punya buat bikin sama semua jangan harus boleh pasti mungkin masih cuma hanya
+sampai jumpa kabar siapa nama kenal tanya bantuan mengerti ulangi bicara pelan jam berapa harganya lapar minum enak suka
+semangat apa-apa tidur artinya
 """.split())
 EN_WORDS = set("""i you he she we they it's i'm you're the a an and of to in is are was were be been not don't can can't
 will would could should want for with what who when why how where also because if but or just very more like so please
@@ -57,11 +59,12 @@ def language(text: str, whole: str = "") -> str:
 
 
 def by_script(text: str) -> list[tuple[str, str]]:
-    """Split a Chinese sentence around its English words: 我在用 Python 写代码 -> zh, en, zh."""
+    """Split a Chinese sentence around its other words: 我在用 Python 写代码 -> zh, en, zh."""
+    latin = " ".join(re.findall(r"[A-Za-z'’]+", text))
     out: list[tuple[str, str]] = []
     for bit in re.split(r"([A-Za-z](?:[\w .'’+#&/-]*[\w+#])?)", text, flags=re.ASCII):
         if any(c.isalnum() for c in bit):
-            out.append((bit.strip(), "en" if re.match("[A-Za-z]", bit) else "zh"))
+            out.append((bit.strip(), language(bit, latin) if re.match("[A-Za-z]", bit) else "zh"))
         elif out and bit.strip():               # punctuation belongs to what came before
             out[-1] = (out[-1][0] + bit.strip(), out[-1][1])
     return out

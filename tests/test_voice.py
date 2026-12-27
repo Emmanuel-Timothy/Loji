@@ -180,6 +180,18 @@ def test_stage_directions_are_not_spoken():
     assert "(about 5 km)" in said("It's far (about 5 km) from here.")
 
 
+def test_a_lesson_is_said_in_two_languages():
+    from loji.phrases import MANDARIN, mandarin_lesson
+    lesson = mandarin_lesson("Using your voice Give me audio practice Chinese", "English")
+    assert len(lesson.splitlines()) == 5 and all(ln.endswith(")") for ln in lesson.splitlines())
+    assert mandarin_lesson("Kasih aku latihan bahasa Mandarin", "Indonesian")
+    for other in ("teach me to cook Chinese food", "hello", "practice English with me", "你好"):
+        assert mandarin_lesson(other, "English") == ""
+    for zh, _, en, idn in MANDARIN:
+        assert [lang for _, lang in by_script(f"{zh} ({en})")][-1] == "en", en
+        assert [lang for _, lang in by_script(f"{zh} ({idn})")][-1] == "id", idn
+
+
 def test_higher_pitch_keeps_the_length(tmp_path):
     """A stand-in voice hums at 200 Hz and really speaks slower when told to."""
     pytest.importorskip("sherpa_onnx")

@@ -62,6 +62,8 @@ def test_she_knows_when_her_reply_is_spoken(tmp_path, monkeypatch):
         sent = calls[-1]["messages"]
         assert "real voice" in sent[0]["content"] and "voice message in your own voice" in sent[-1]["content"]
         assert c.get("/history").json()["messages"][-2]["content"] == "hi"
+        c.post("/chat", json={"message": "Give me audio practice Chinese"})
+        assert "copied exactly" in calls[-1]["messages"][-1]["content"]
 
 
 def test_conversation_survives_restart(tmp_path):

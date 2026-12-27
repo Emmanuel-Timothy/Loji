@@ -104,6 +104,9 @@ _NO_VOICE_RE = re.compile(r"(?:\b(?:don'?t|do not|stop|no|without|jangan|gak usa
                           r"|不要|不用|别)[^.!?。！？,，]{0,25}(?:" + _VOICE_WORDS + ")", re.IGNORECASE)
 
 
+_SENT_RE = re.compile(r"\s*[(（][^()（）]{0,30}(?:voice (?:note|message)|语音)[^()（）]{0,40}[)）]", re.I)
+
+
 def asks_for_voice(text: str) -> bool:
     return bool(_VOICE_RE.search(text)) and not _NO_VOICE_RE.search(text)
 
@@ -375,6 +378,8 @@ class LojiBot:
             self.send_pending(chat_id, pa["run_id"], pa["summary"])
             return
         text = reply = r.get("reply") or "..."
+        if self.will_speak():               # she likes to add "(voice note sent)"
+            text = reply = _SENT_RE.sub("", reply).strip() or reply
         if self.s.show_emotion:
             text = f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} {text}"
         for part in split_text(text):
