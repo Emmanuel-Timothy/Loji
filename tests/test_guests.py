@@ -35,7 +35,9 @@ def test_chat_only_never_uses_tools(tmp_path):
         r = c.post("/chat", json={"message": "open notepad", "chat_only": True, "use_tools": True})
         assert r.status_code == 200 and r.json()["used_tools"] is False
         system = calls[-1]["messages"][0]["content"]
-        assert "only chat here" in system and "Likes CTFs" in system      # still his own private chat
+        assert "only chat here" in system
+        c.post("/chat", json={"message": "what do you know about me?", "chat_only": True})
+        assert "Likes CTFs" in calls[-1]["messages"][0]["content"]        # still his own private chat
 
 
 def test_public_chat_has_no_tools_facts_or_private_history(tmp_path):

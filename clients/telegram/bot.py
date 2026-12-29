@@ -44,6 +44,8 @@ COMMANDS = [
     ("status", "Is the core / model up?"),
     ("tools", "on | off | auto: web search and system tools"),
     ("voice", "on | off | auto: answer with voice messages"),
+    ("memory", "What I remember about you"),
+    ("forget", "number: delete one memory, for example /forget 3"),
     ("pending", "Show an action waiting for approval"),
 ]
 HELP = ("Just write or send a voice message, in English, Bahasa Indonesia or 中文.\n"
@@ -52,6 +54,8 @@ HELP = ("Just write or send a voice message, in English, Bahasa Indonesia or 中
         "/status  core and model status\n"
         "/tools on|off|auto  tools for this chat (auto = config.yaml)\n"
         "/voice on|off|auto  voice answers (auto = when you send or ask for a voice message)\n"
+        "/memory  what I remember about you\n"
+        "/forget 3  delete memory number 3\n"
         "/pending  re-show an action waiting for your OK")
 
 
@@ -291,10 +295,40 @@ class LojiBot:
             self.voice = arg
             self.api.send_message(chat_id, f"Voice answers: {arg}"
                                   + (" (when you send or ask for a voice message)" if arg == "auto" else ""))
+        elif cmd == "memory":
+            self.show_memory(chat_id)
+        elif cmd == "forget":
+            self.forget(chat_id, arg)
         elif cmd == "pending":
             self.show_pending(chat_id, nothing_msg=True)
         else:
             self.api.send_message(chat_id, "Unknown command. /help")
+
+    def show_memory(self, chat_id: int) -> None:
+        try:
+            facts = self.client.facts()
+        except CoreError as e:
+            self.api.send_message(chat_id, f"⚠️ {e}")
+            return
+        if not facts:
+            self.api.send_message(chat_id, "Nothing yet. I pick things up while we chat.")
+            return
+        text = "What I remember about you:\n" + "\n".join(f"{f['id']}. {f['fact']}" for f in facts)
+        for part in split_text(text + "\n\nDelete one with /forget and its number."):
+            self.api.send_message(chat_id, part)
+
+    def forget(self, chat_id: int, arg: str) -> None:
+        if not arg.isdecimal():
+            self.api.send_message(chat_id, "Use /forget and a number from /memory, for example /forget 3")
+            return
+        try:
+            fact = next((f for f in self.client.facts() if f["id"] == int(arg)), None)
+            if fact:
+                self.client.forget_fact(fact["id"])
+        except CoreError as e:
+            self.api.send_message(chat_id, f"⚠️ {e}")
+            return
+        self.api.send_message(chat_id, f"Forgotten: {fact['fact']}" if fact else f"There is no memory number {arg}. See /memory")
 
     # ---- chat ----------------------------------------------------------------
     def on_voice(self, chat_id: int, sound: dict, reply_to: int) -> None:

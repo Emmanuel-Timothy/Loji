@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 SCHEMA = """
@@ -51,9 +52,18 @@ CREATE TABLE IF NOT EXISTS app_calls (
 CREATE TABLE IF NOT EXISTS facts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     fact        TEXT    NOT NULL UNIQUE,
-    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    source      TEXT    NOT NULL DEFAULT 'you',    -- 'you' = added by hand, 'chat' = Loji picked it up
+    said_on     TEXT,                              -- local day it was said
+    event_date  TEXT                               -- the day it is about ("exam tomorrow")
+);
+CREATE TABLE IF NOT EXISTS to_learn (
+    message_id  INTEGER PRIMARY KEY,
+    said_on     TEXT    NOT NULL
 );
 """
+# facts tables made before Loji learned by herself
+FACT_COLUMNS = {"source": "TEXT NOT NULL DEFAULT 'you'", "said_on": "TEXT", "event_date": "TEXT"}
 
 
 class Store:
@@ -64,6 +74,14 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(facts)")}
+        for name, kind in FACT_COLUMNS.items():
+            if name not in have:
+                try:
+                    self.conn.execute(f"ALTER TABLE facts ADD COLUMN {name} {kind}")
+                except sqlite3.OperationalError as e:   # another process was faster
+                    if "duplicate column" not in str(e):
+                        raise
         self.conn.commit()
 
     def close(self) -> None:
@@ -113,7 +131,7 @@ class Store:
             "SELECT report FROM file_checks WHERE message_id = ? ORDER BY id", (message_id,))]
 
     def clear_session(self, session_id: str) -> int:
-        for table in ("attachments", "file_checks"):
+        for table in ("attachments", "file_checks", "to_learn"):
             self.conn.execute(f"DELETE FROM {table} WHERE message_id IN "
                               "(SELECT id FROM messages WHERE session_id = ?)", (session_id,))
         cur = self.conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
@@ -178,17 +196,44 @@ class Store:
         return {r["tool"] for r in self.conn.execute("SELECT tool FROM app_calls WHERE id > ?", (last,))}
 
     # facts
-    def add_fact(self, fact: str) -> int:
-        cur = self.conn.execute("INSERT OR IGNORE INTO facts (fact) VALUES (?)", (fact.strip(),))
+    def add_fact(self, fact: str, source: str = "you", said_on: date | None = None, event_date: date | None = None) -> int:
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO facts (fact, source, said_on, event_date) VALUES (?, ?, ?, ?)",
+            (fact.strip(), source, said_on and said_on.isoformat(), event_date and event_date.isoformat()))
         self.conn.commit()
         if cur.lastrowid and cur.rowcount:
             return cur.lastrowid
         return self.conn.execute("SELECT id FROM facts WHERE fact = ?", (fact.strip(),)).fetchone()[0]
 
     def list_facts(self) -> list[dict]:
-        return [dict(r) for r in self.conn.execute("SELECT id, fact, created_at FROM facts ORDER BY id")]
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, fact, created_at, source, said_on, event_date FROM facts ORDER BY id")]
+
+    def replace_fact(self, fact_id: int, fact: str, said_on: date, event_date: date | None) -> None:
+        self.conn.execute(
+            "UPDATE OR REPLACE facts SET fact = ?, said_on = ?, event_date = ?, created_at = datetime('now') WHERE id = ?",
+            (fact.strip(), said_on.isoformat(), event_date and event_date.isoformat(), fact_id))
+        self.conn.commit()
 
     def delete_fact(self, fact_id: int) -> bool:
         cur = self.conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
         self.conn.commit()
         return cur.rowcount > 0
+
+    # the user's messages Loji still has to read for lasting facts (loji/memory.py)
+    def queue_to_learn(self, message_id: int, said_on: date) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO to_learn (message_id, said_on) VALUES (?, ?)",
+                          (message_id, said_on.isoformat()))
+        self.conn.commit()
+
+    def waiting_to_learn(self) -> list[dict]:
+        """Oldest first, each with what she said right before it."""
+        return [dict(r) for r in self.conn.execute(
+            "SELECT t.message_id, t.said_on, m.session_id, m.content, "
+            "(SELECT CASE b.role WHEN 'assistant' THEN b.content END FROM messages b "
+            " WHERE b.session_id = m.session_id AND b.id < m.id ORDER BY b.id DESC LIMIT 1) AS before "
+            "FROM to_learn t JOIN messages m ON m.id = t.message_id ORDER BY t.message_id")]
+
+    def learned(self, message_id: int) -> None:
+        self.conn.execute("DELETE FROM to_learn WHERE message_id = ?", (message_id,))
+        self.conn.commit()

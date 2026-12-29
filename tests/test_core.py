@@ -91,7 +91,7 @@ def test_sessions_and_facts(tmp_path):
         c.post("/chat", json={"message": "a", "session_id": "telegram"})
         assert c.get("/history").json()["messages"] == []
         fid = c.post("/facts", json={"fact": "Timothy lives in Jakarta"}).json()["id"]
-        c.post("/chat", json={"message": "b"})
+        c.post("/chat", json={"message": "what do you know about me?"})
         assert "Timothy lives in Jakarta" in calls[-1]["messages"][0]["content"]
         assert c.delete(f"/facts/{fid}").status_code == 200
         assert c.delete("/history", params={"session_id": "telegram"}).json()["deleted"] == 2

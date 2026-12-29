@@ -26,6 +26,7 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
+from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
 from .persona import (ADVICE, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
@@ -138,7 +139,10 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                                             timeout_seconds=cfg.agent_timeout_seconds,
                                             poll_seconds=cfg.agent_poll_seconds)
         app.state.apps = apps     # made on first use: it needs Windows
+        app.state.memory = Memory(cfg, app.state.llm)
+        app.state.memory.start()
         yield
+        app.state.memory.close()
         app.state.store.close()
         app.state.llm.close()
         if app.state.hermes:
@@ -153,8 +157,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         default = cfg.agent_enabled if switch is None else switch
         return default if requested is None else requested
 
-    def system_prompt(tools: bool = False, checks: bool = True) -> str:
-        facts = [f["fact"] for f in app.state.store.list_facts()]
+    def system_prompt(tools: bool, facts: list[str], checks: bool = True) -> str:
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
                                    f"{_dt.date.today():%A, %d %B %Y}" if tools else None,
                                    voice=all_installed(cfg.voice_dir)) + (
@@ -257,7 +260,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if app.state.hermes is None:
                 return say(p["session_id"], done, "happy")
             result = await run_in_threadpool(app.state.hermes.start, APP_DONE.format(user=cfg.user_name, done=done),
-                                             system_prompt(tools=True), history)
+                                             system_prompt(True, []), history)
         except HermesError as e:
             log.warning("Done in the app, but Hermes could not continue: %s", e)
             store.drop_unasked_app_requests()
@@ -357,6 +360,10 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
+        with app.state.memory.chat():
+            return await answer(body)
+
+    async def answer(body: ChatIn) -> ChatOut:
         if body.public:
             return await public_chat(body)
         store: Store = app.state.store
@@ -379,15 +386,30 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         history = history_for_model(body.session_id, body.message, budget)
 
         past = store.recent_messages(body.session_id, 20)
+        forget = asks_to_forget(body.message)
+        if forget:
+            try:
+                gone = await run_in_threadpool(app.state.memory.forget, body.message, body.session_id, past)
+            except LLMError as e:
+                raise HTTPException(502, str(e))
+            note = FORGOT if gone else NOT_FORGOTTEN
+            message += note.format(user=cfg.user_name, language=language, facts="\n".join(f"- {f}" for f in gone))
+        try:
+            facts = await run_in_threadpool(app.state.memory.recall, body.message, store.list_facts(), past)
+        except LLMError as e:
+            log.warning("Answering without memory: %s", e)
+            facts = []
         how = tone([m["content"] for m in past if m["role"] == "user"] + [body.message], cfg.persona_name, cfg.user_name)
         playful = how.startswith(PLAYFUL)
         last_reply = next((m["content"] for m in reversed(past) if m["role"] == "assistant"), None)
 
-        def store_user_message() -> None:
+        def store_user_message(learn: bool = True) -> None:
             mid = store.add_message(body.session_id, "user", body.message)
             if files:
                 store.add_attachments(mid, files)
                 store.add_file_checks(mid, [f.check.to_dict() for f in files if f.check])
+            if learn and cfg.memory_learn and body.message and not forget:
+                store.queue_to_learn(mid, _dt.date.today())
 
         checked = None if body.chat_only else await security_report(body, files, past)
         if checked:
@@ -397,17 +419,19 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if advice:
                 try:
                     result = await run_in_threadpool(app.state.llm.chat, [
-                        {"role": "system", "content": system_prompt()}, *history, {"role": "user", "content": message
+                        {"role": "system", "content": system_prompt(False, [])}, *history, {"role": "user", "content": message
                          + REPORT_REMINDER.format(user=cfg.user_name, report=report, language=language, advice=advice)}])
                     text, emotion = parse_reply(result.content)
                     text = without_promises(text)
                 except LLMError as e:
                     log.warning("The check is done, but the model could not comment on it: %s", e)
                 emotion = "concerned" if level == DANGER else emotion
-            store_user_message()
+            store_user_message(learn=False)      # it quotes someone else's message or link
             return say(body.session_id, f"{text}\n\n{report}" if text else report, emotion, used_tools=False)
 
         if use_tools:
+            if facts and is_question(body.message) and not files:
+                message += FROM_MEMORY.format(user=cfg.user_name, facts="\n".join(f"- {f}" for f in facts))
             if app.state.hermes is None:
                 raise HTTPException(503, "Tools are on but HERMES_API_KEY is not set in .env")
             store.drop_unasked_app_requests()
@@ -423,14 +447,14 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 result = await run_in_threadpool(
                     app.state.hermes.start,
                     message + TOOLS_REMINDER.format(name=cfg.persona_name, user=cfg.user_name, language=language, tone=how),
-                    system_prompt(tools=True), history)
+                    system_prompt(True, facts), history)
                 if wanted and missing(result):
                     # Small models sometimes copy an earlier "done" from the history without doing anything
                     log.warning("Loji used no app tool for a request about %s. Asking once more.", wanted)
                     result = await run_in_threadpool(
                         app.state.hermes.start,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
-                        system_prompt(tools=True), history)
+                        system_prompt(True, facts), history)
                     claimed = missing(result)
                 elif result.status == "completed" and playful and not files:
                     text = parse_reply(result.output)[0]
@@ -440,7 +464,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         again = await run_in_threadpool(
                             app.state.hermes.start,
                             message + NOT_HERSELF.format(name=cfg.persona_name, user=cfg.user_name, language=language),
-                            system_prompt(tools=True), history)
+                            system_prompt(True, facts), history)
                         if again.status == "completed" and parse_reply(again.output)[0]:
                             result = again
             except HermesUnavailable as e:
@@ -458,7 +482,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
         if how != PLAYFUL:
             message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))
-        system = system_prompt(checks=not body.chat_only) + (CHAT_ONLY_PROMPT.format(user=cfg.user_name) if body.chat_only else "")
+        system = system_prompt(False, facts, checks=not body.chat_only) + (CHAT_ONLY_PROMPT.format(user=cfg.user_name) if body.chat_only else "")
         messages = [{"role": "system", "content": system}, *history,
                     {"role": "user", "content": message}]
         try:

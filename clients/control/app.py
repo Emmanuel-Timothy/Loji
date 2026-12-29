@@ -19,6 +19,7 @@ from tkinter import font as tkfont
 from tkinter import messagebox
 
 from clients.avatar.app import ICON, STYLE_FILE, load_settings, save_style, saved_style, set_icon
+from clients.avatar.client import CoreError, LojiClient
 from clients.avatar.renderers import STYLES, make_renderer
 
 from loji.apps import APPS_FILE, EXAMPLE_FILE, AppError
@@ -156,8 +157,10 @@ class ControlApp:
                        activeforeground=FG, font=self.font, anchor="w", bd=0, highlightthickness=1,
                        highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x", pady=(px(6), 0))
 
-        self._button(net, "Choose her apps", self.edit_apps, width=16).pack(anchor="w", padx=(px(22), 0),
-                                                                            pady=(px(8), 0))
+        more = tk.Frame(net, bg=BG)
+        more.pack(anchor="w", padx=(px(22), 0), pady=(px(8), 0))
+        self._button(more, "Choose her apps", self.edit_apps, width=16).pack(side="left")
+        self._button(more, "What she remembers", self.show_memory, width=20).pack(side="left", padx=(px(8), 0))
 
         foot = tk.Frame(r, bg=BG)
         foot.pack(fill="x", padx=px(20), pady=(px(12), px(16)))
@@ -331,6 +334,13 @@ class ControlApp:
         else:
             self.say("Save the list when you're done. It counts from the next message.")
 
+    def show_memory(self) -> None:
+        core = self.status.get("core")
+        if not core or core.state != RUNNING:
+            self.say("Start Loji first, then you can see what she remembers.")
+            return
+        MemoryWindow(self, LojiClient(self.parts.urls["core"]))
+
     def add_shortcut(self) -> None:
         def done(error: str) -> None:
             if not error:
@@ -391,6 +401,93 @@ class ControlApp:
         finally:
             if not self.closed.is_set():
                 self.root.after(80, self._loop)
+
+
+class MemoryWindow:
+    """Everything Loji has saved about the user, with a Forget button for each."""
+
+    def __init__(self, app: ControlApp, client: LojiClient):
+        self.app, self.client = app, client
+        px = app.px
+        self.win = tk.Toplevel(app.root, bg=BG)
+        self.win.title("What Loji remembers")
+        self.win.geometry(f"{px(560)}x{px(460)}")
+        self.win.minsize(px(380), px(240))
+        self.head = tk.Label(self.win, text="Loading", bg=BG, fg=DIM, font=app.font, anchor="w", justify="left",
+                             wraplength=px(520))
+        self.head.pack(fill="x", padx=px(20), pady=(px(16), px(10)))
+        frame = tk.Frame(self.win, bg=PANEL)
+        frame.pack(fill="both", expand=True, padx=px(20), pady=(0, px(16)))
+        bar = tk.Scrollbar(frame)
+        bar.pack(side="right", fill="y")
+        self.canvas = tk.Canvas(frame, bg=PANEL, highlightthickness=0, yscrollcommand=bar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        bar.configure(command=self.canvas.yview)
+        self.box = tk.Frame(self.canvas, bg=PANEL)
+        self.item = self.canvas.create_window(0, 0, anchor="nw", window=self.box)
+        self.labels: list[tk.Label] = []
+        self.buttons: dict[int, tk.Button] = {}
+        self.box.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", self._fit)
+        self.win.bind("<MouseWheel>", self._wheel)
+        self.win.bind("<Escape>", lambda _e: self.win.destroy())
+        self.win.focus_set()
+        self.load()
+
+    def _wheel(self, event) -> None:
+        if self.box.winfo_height() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _fit(self, event) -> None:
+        self.canvas.itemconfigure(self.item, width=event.width)
+        for label in self.labels:
+            label.configure(wraplength=max(self.app.px(120), event.width - self.app.px(120)))
+
+    def _do(self, fn, then) -> None:
+        def run():
+            try:
+                out, error = fn(), ""
+            except CoreError as e:
+                out, error = None, str(e)
+
+            def finish():
+                if self.win.winfo_exists():
+                    if error:
+                        self.head.configure(text=error, fg=ERR)
+                    then(out, error)
+            self.app.results.put(finish)
+        threading.Thread(target=run, daemon=True).start()
+
+    def load(self) -> None:
+        self._do(self.client.facts, lambda facts, error: None if error else self.show(facts))
+
+    def show(self, facts: list[dict]) -> None:
+        px = self.app.px
+        for child in self.box.winfo_children():
+            child.destroy()
+        self.labels, self.buttons = [], {}
+        self.head.configure(fg=DIM, text="She picks these up from your chats, and uses them in later ones. Forget deletes one for good."
+                            if facts else "Nothing yet. She picks things up by herself while you chat.")
+        width = max(px(120), self.canvas.winfo_width() - px(120))
+        for f in reversed(facts):       # newest first
+            row = tk.Frame(self.box, bg=PANEL)
+            row.pack(fill="x", padx=px(12), pady=px(6))
+            b = self.app._button(row, "Forget", lambda i=f["id"]: self.forget(i), width=7)
+            b.pack(side="right", padx=(px(8), 0), anchor="n")
+            label = tk.Label(row, text=f["fact"], bg=PANEL, fg=FG, font=self.app.font, anchor="w", justify="left", wraplength=width)
+            label.pack(side="left", fill="x", expand=True)
+            self.labels.append(label)
+            self.buttons[f["id"]] = b
+
+    def forget(self, fact_id: int) -> None:
+        self.buttons[fact_id].configure(state="disabled")
+
+        def then(_out, error: str) -> None:
+            if error and "404" not in error:
+                self.buttons[fact_id].configure(state="normal")
+            else:
+                self.load()
+        self._do(lambda: self.client.forget_fact(fact_id), then)
 
 
 def make_shortcut(folder: Path | None = None) -> None:

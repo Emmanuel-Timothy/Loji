@@ -82,6 +82,13 @@ class LojiClient:
     def pending(self) -> list[dict]:
         return self._req("GET", "/pending" + self._q(), timeout=10)["pending"]
 
+    # -- what she remembers ----------------------------------------------------
+    def facts(self) -> list[dict]:
+        return self._req("GET", "/facts", timeout=10)["facts"]
+
+    def forget_fact(self, fact_id: int) -> None:
+        self._req("DELETE", f"/facts/{fact_id}", timeout=10)
+
     # -- voice (the speech models run in the core) -----------------------------
     def voice_status(self, size: bool = False) -> dict:
         return self._req("GET", "/voice" + ("?size=true" if size else ""), timeout=60 if size else 5)
