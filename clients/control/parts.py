@@ -1,7 +1,7 @@
 """The parts of Loji and how to check, start and stop each one (no UI here).
 
 A part counts as running however it was started: servers are found by asking
-their port, the chat window and the Telegram bot by their command line. So the
+their port, the chat window and the bots by their command line. So the
 control window never starts a second copy of something started in a terminal.
 """
 from __future__ import annotations
@@ -30,17 +30,20 @@ from loji.voice.models import all_installed
 
 ROOT = Path(__file__).resolve().parents[2]
 # Taken before load_config() copies .env into os.environ. Children read .env
-# themselves; above all Hermes must never inherit TELEGRAM_BOT_TOKEN, or it
-# would start its own Telegram bot with it.
+# themselves; above all Hermes must never inherit TELEGRAM_BOT_TOKEN or
+# DISCORD_BOT_TOKEN, or it would start its own bot with it.
 BASE_ENV = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 OFF, STARTING, RUNNING, STOPPING, FAILED, SETUP = "off", "starting", "running", "stopping", "failed", "setup"
-ORDER = ("ollama", "hermes", "core", "avatar", "telegram")
+ORDER = ("ollama", "hermes", "core", "avatar", "telegram", "discord")
 TITLES = {"ollama": "Model (Ollama)", "hermes": "Web, PC and apps (Hermes)", "core": "Loji core",
-          "avatar": "Chat window", "telegram": "Telegram bot"}
-MODULES = {"core": "loji", "avatar": "clients.avatar", "telegram": "clients.telegram"}
-START_LIMIT = {"ollama": 40, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20}  # seconds
+          "avatar": "Chat window", "telegram": "Telegram bot", "discord": "Discord bot"}
+RUNNING_DETAIL = {"avatar": "Open", "telegram": "Only answers you",
+                  "discord": "Chat only. Friends can mention her in a server."}
+MODULES = {"core": "loji", "avatar": "clients.avatar", "telegram": "clients.telegram",
+           "discord": "clients.discord"}
+START_LIMIT = {"ollama": 40, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20, "discord": 20}  # seconds
 
 
 class PartError(Exception):
@@ -131,6 +134,10 @@ class Parts:
             need = [n for n in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USER_ID") if not env.get(n)]
             if need:
                 return f"Needs {' and '.join(need)} in .env, see docs/telegram.md"
+        if key == "discord":
+            need = [n for n in ("DISCORD_BOT_TOKEN", "DISCORD_OWNER_IDS") if not env.get(n)]
+            if need:
+                return f"Needs {' and '.join(need)} in .env, see docs/discord.md"
         return ""
 
     def ollama_exe(self) -> str | None:
@@ -214,7 +221,7 @@ class Parts:
             self.errors.pop(key, None)
             if key in self.urls:
                 return Status(RUNNING, self._running_detail(key, data))
-            return Status(RUNNING, "Open" if key == "avatar" else "Only answers you")
+            return Status(RUNNING, RUNNING_DETAIL[key])
         if code is not None:
             self.procs.pop(key, None)
             self.phase.pop(key, None)
@@ -287,10 +294,10 @@ class Parts:
             self.start("hermes")
         if not self.wait_up("ollama") and not self.cancel_start.is_set():
             raise PartError("Ollama did not start, so Loji has no model to talk with. Open its log for the reason.")
-        for key in ("core", "avatar", "telegram"):
+        for key in ("core", "avatar", "telegram", "discord"):
             if self.cancel_start.is_set():
                 return
-            if key == "telegram" and self.missing_setup(key):
+            if key in ("telegram", "discord") and self.missing_setup(key):
                 continue
             self.start(key)
             if key == "core" and not self.wait_up("core") and not self.cancel_start.is_set():
@@ -351,7 +358,7 @@ class Parts:
         self.cancel_start.set()
         ollama = self.procs.get("ollama")
         problems = []
-        for key in ("telegram", "avatar", "core", "hermes"):
+        for key in ("discord", "telegram", "avatar", "core", "hermes"):
             try:
                 self.stop(key)
             except PartError as e:

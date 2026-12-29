@@ -270,3 +270,16 @@ def test_forget_covers_what_was_just_said(tmp_path):
         c.post("/chat", json={"message": "my cat is Mochi"})
         c.post("/chat", json={"message": "forget that"})
         assert settle(c) == []
+
+
+def test_public_chats_and_checked_messages_are_never_learned(tmp_path):
+    model = Model({"cat": fact("my cat is Mochi", "Timothy's cat is Mochi."), "bank": fact("my bank is BCA", "Timothy's bank is BCA.")})
+    with core(tmp_path, model) as c:
+        c.post("/facts", json={"fact": "Timothy likes nasi goreng."})
+        for extra in ({"public": True}, {"public": True, "guest": "Budi"}):
+            c.post("/chat", json={"message": "my cat is Mochi, what do you know about me?", "session_id": "s", **extra})
+            assert "nasi goreng" not in json.dumps(model.chats[-1])
+        c.post("/chat", json={"message": "is this link safe? http://bca-login.example.xyz my bank is BCA"})
+        assert settle(c) == ["Timothy likes nasi goreng."] and not model.jobs[1:]
+        c.post("/chat", json={"message": "my cat is Mochi", "session_id": "discord", "chat_only": True})
+        assert "Timothy's cat is Mochi." in settle(c)

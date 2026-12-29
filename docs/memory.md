@@ -1,7 +1,7 @@
 # Memory
 
 Loji picks up lasting things about you from your chats (family, favourites, school, plans, where you live)
-and uses them in later ones. The memory is shared by the chat window, Telegram and every other private chat.
+and uses them in later ones. The memory is shared by the chat window, Telegram and your own Discord direct messages.
 Everything stays in `data/loji.db` on this PC.
 
 ## See and delete
@@ -27,7 +27,7 @@ Forgetting deletes the saved memory, not the chat itself. While the message is s
 6. A newer fact replaces an older one she saved herself ("I moved to Bandung"). Facts you added yourself are never replaced.
 
 Never saved: passwords and card numbers, how you feel right now, bad news, commands, jokes with her,
-attached files, and messages over 1000 characters (mostly pasted text).
+attached files, messages she checked for safety, anything said in a Discord server, and messages over 1000 characters (mostly pasted text).
 
 ## Settings (`config.yaml`, `memory:`)
 | | |

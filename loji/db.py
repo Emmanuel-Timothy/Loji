@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS attachments (
     note        TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
+CREATE TABLE IF NOT EXISTS file_checks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id  INTEGER NOT NULL,
+    report      TEXT    NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_requests (
     id          TEXT    PRIMARY KEY,
     payload     TEXT    NOT NULL,
@@ -115,11 +120,20 @@ class Store:
             out.setdefault(r["message_id"], []).append(dict(r))
         return out
 
+    # what the safety check found in those files, for "is it safe?" one message later
+    def add_file_checks(self, message_id: int, reports: list[dict]) -> None:
+        self.conn.executemany("INSERT INTO file_checks (message_id, report) VALUES (?, ?)",
+                              [(message_id, json.dumps(r)) for r in reports])
+        self.conn.commit()
+
+    def file_checks(self, message_id: int) -> list[dict]:
+        return [json.loads(r["report"]) for r in self.conn.execute(
+            "SELECT report FROM file_checks WHERE message_id = ? ORDER BY id", (message_id,))]
+
     def clear_session(self, session_id: str) -> int:
-        self.conn.execute("DELETE FROM attachments WHERE message_id IN "
-                          "(SELECT id FROM messages WHERE session_id = ?)", (session_id,))
-        self.conn.execute("DELETE FROM to_learn WHERE message_id IN "
-                          "(SELECT id FROM messages WHERE session_id = ?)", (session_id,))
+        for table in ("attachments", "file_checks", "to_learn"):
+            self.conn.execute(f"DELETE FROM {table} WHERE message_id IN "
+                              "(SELECT id FROM messages WHERE session_id = ?)", (session_id,))
         cur = self.conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
         self.conn.commit()
         return cur.rowcount

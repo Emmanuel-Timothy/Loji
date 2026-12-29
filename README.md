@@ -11,6 +11,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
 - Files and pictures from the chat window and Telegram: done, see [docs/files.md](docs/files.md)
+- Discord bot, chat only (your accounts in direct messages, friends in a server): see [docs/discord.md](docs/discord.md)
+- Security checks, "is this safe?" and "check my PC" (look only): see [docs/security.md](docs/security.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
 - Memory: she saves lasting facts about you by herself, see [docs/memory.md](docs/memory.md)
@@ -25,6 +27,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/memory.py` | picks lasting facts out of chats, forgets on request ([docs/memory.md](docs/memory.md)) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
+| `loji/safety.py` | "is this safe?": rules for links, messages, scripts, logs and files |
+| `loji/checkup.py` | read-only PC security checkup |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/apps.py`, `loji/winui.py` | open and use listed apps: MCP server for Hermes, and its Windows side |
@@ -36,6 +40,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
 | `clients/avatar/renderers/` | swappable art: `anime` and `redline` (F2 switches), `face` (simple), `sprites` (image per emotion) |
 | `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
+| `clients/discord/` | Discord bot: chat only (`python -m clients.discord`) |
 | `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
 | `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
 | `training/` | dataset builder (`training.build`) and QLoRA training (`training.train`) |
@@ -100,6 +105,12 @@ F1 opens the emotion test panel. Details, sprite packs and the renderer interfac
 .\.venv\Scripts\python.exe -m clients.telegram            # core must be running
 ```
 BotFather steps and verification: [docs/telegram.md](docs/telegram.md).
+
+## Discord
+```powershell
+.\.venv\Scripts\python.exe -m clients.discord             # core must be running
+```
+Setup and who can do what: [docs/discord.md](docs/discord.md).
 
 ## Tools (M3)
 The switch in the control window turns tools on (Hermes) or off (plain Ollama, no internet) right away.

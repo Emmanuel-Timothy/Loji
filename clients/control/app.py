@@ -149,7 +149,7 @@ class ControlApp:
                        command=self.set_tools, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG,
                        activeforeground=FG, font=self.font, anchor="w", bd=0, highlightthickness=1,
                        highlightbackground=BG, highlightcolor=FG, cursor="hand2").pack(fill="x")
-        tk.Label(net, text="Applies from the next message, in the chat window and on Telegram.", bg=BG, fg=DIM,
+        tk.Label(net, text="Applies from the next message, in the chat window and on Telegram. Never on Discord.", bg=BG, fg=DIM,
                  font=small, anchor="w").pack(fill="x", padx=(px(22), 0))
         self.voice_var = tk.BooleanVar(value=self.parts.voice_on())
         tk.Checkbutton(net, text="Read replies out loud in the chat window", variable=self.voice_var,
