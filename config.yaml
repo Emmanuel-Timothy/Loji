@@ -23,6 +23,15 @@ attachments:
   max_scanned_pages: 4        # per PDF; pages with real text have no limit
   max_tokens: 6000            # room for file contents in one prompt; keep well under model.num_ctx
 
+library:
+  # Your own documents, searched for every private message. Set up once, see docs/library.md.
+  enabled: true
+  folder: data/library        # put documents here, subfolders too; a full path works as well
+  model: qwen3-embedding:0.6b # turns text into vectors, on the CPU. Changing it makes her read everything again
+  passages: 5                 # how many she gets per message, at most
+  min_similarity: 0.5         # 0 to 1; higher = she uses documents only when they fit really well
+  port: 54329                 # her own PostgreSQL, on this PC only
+
 telegram:
   # Telegram bot: python -m clients.telegram  (token + your user ID go in .env)
   # Long polling only: no webhook, no open port.

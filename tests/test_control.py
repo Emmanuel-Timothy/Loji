@@ -1,11 +1,13 @@
 """Control window tests: fake parts only, nothing of the real Loji is touched."""
 import json
+import queue
 import socket
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -28,7 +30,7 @@ def free_port():
 def parts(tmp_path, monkeypatch):
     cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=True,
                   ollama_host=f"http://localhost:{free_port()}", hermes_url=f"http://127.0.0.1:{free_port()}",
-                  host="127.0.0.1", port=free_port())
+                  host="127.0.0.1", port=free_port(), library_port=free_port())
     monkeypatch.setitem(P.MODULES, "avatar", "loji_test_fake_avatar")
     monkeypatch.setitem(P.MODULES, "telegram", "loji_test_fake_telegram")
     monkeypatch.setitem(P.MODULES, "discord", "loji_test_fake_discord")
@@ -62,6 +64,40 @@ def until(fn, seconds=15):
             return True
         time.sleep(0.1)
     return False
+
+
+# -- her library ----------------------------------------------------------------
+def test_library_part(parts, monkeypatch):
+    assert parts.snapshot()["library"] == P.Status(P.SETUP, "Not set up yet, see docs/library.md")
+    parts.cfg = replace(parts.cfg, database_url="postgresql://his-own")
+    assert "your own" in parts.snapshot()["library"].detail
+    parts.cfg = replace(parts.cfg, database_url="")
+    monkeypatch.setattr(parts.library, "installed", lambda: True)
+    assert parts.snapshot()["library"].state == P.OFF
+    stopped = []
+    monkeypatch.setattr(parts.library, "running", lambda: not stopped)
+    monkeypatch.setattr(parts, "port_open", lambda key: key == "library" and not stopped)
+    assert parts.snapshot()["library"].state == P.RUNNING
+    monkeypatch.setattr(parts.library, "stop", lambda: stopped.append(1))
+    parts.stop("library")
+    assert parts.snapshot()["library"].state == P.OFF
+
+
+def test_library_window(root):
+    import tkinter
+    from clients.control.app import LibraryWindow
+    app = SimpleNamespace(root=root, px=lambda n: n, font=("TkDefaultFont", 10), results=queue.Queue(),
+                          _button=lambda m, t, c, **k: tkinter.Button(m, text=t, command=c))
+    data = {"set_up": True, "folder": "/x", "problem": "", "reading": "", "waiting": 0, "documents": []}
+    client = SimpleNamespace(library=lambda: data, library_scan=lambda: None)
+    w = LibraryWindow(app, client)
+    w.show(data)
+    assert w.head["text"].startswith("Empty")
+    w.show({**data, "reading": "a.pdf", "waiting": 3, "documents": [{"path": "b.pdf", "note": "", "error": "broken", "passages": 0}]})
+    assert w.head["text"] == "Reading a.pdf. 3 left." and [x["text"] for x in w.labels] == ["b.pdf", "broken"]
+    w.show({**data, "set_up": False})
+    assert "docs/library.md" in w.head["text"] and str(w.open_btn["state"]) == "disabled"
+    w.win.destroy()
 
 
 # -- the internet switch ------------------------------------------------------
@@ -241,7 +277,7 @@ def test_start_all_order_and_optional_parts(parts, monkeypatch):
     monkeypatch.setattr(parts, "wait_up", lambda k: True)
     monkeypatch.setattr(parts, "missing_setup", lambda k: "no" if k in ("telegram", "discord") else "")
     parts.start_all()
-    assert calls == ["ollama", "hermes", "core", "avatar"]
+    assert calls == ["ollama", "hermes", "library", "core", "avatar"]
     calls.clear()
     parts.set_tools(False)
     parts.start_all()

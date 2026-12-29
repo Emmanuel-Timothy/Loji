@@ -38,4 +38,6 @@ leaves the GPU right after the last picture. With a game open, pictures may be s
 - Reading happens on this PC. Anything sent through Telegram or Discord also passes through their servers.
   With the internet switch on, she is told not to put private file content into web searches.
 
+To ask about many documents, or the same ones again and again, put them in her library: [library.md](library.md).
+
 Settings: `attachments:` in `config.yaml`. An empty `vision_model` turns pictures off.
