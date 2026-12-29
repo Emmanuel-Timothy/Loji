@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, let_in, render_checkup
+from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, let_in, firewall_rules, render_checkup
 from tests.test_safety import Model, client, no_hermes
 
 DAY = dt.date(2026, 12, 27)
@@ -26,7 +26,7 @@ def healthy(**changes):
         "updates": {"last": "2026-12-10", "waiting": []},
         "startup": {"items": [item()]},
         "ports": {"ports": [{"port": 445, "program": "System", "network": True}, {"port": 11434, "program": "ollama.exe", "network": False}]},
-        "rules": {"rules": []},
+        "rules": {"lines": []},
         "hosts": {"entries": [("127.0.0.1", "localhost")]},
     }
     for path, value in changes.items():
@@ -38,18 +38,24 @@ def healthy(**changes):
     return facts
 
 
-def rule(name, ports, allow=True, program="", source="*"):
-    return {"name": name, "ports": ports, "allow": allow, "program": program, "from": source}
+def rule(name, ports="", allow=True, program="", extra=""):
+    return (f"v2.32|Action={'Allow' if allow else 'Block'}|Active=TRUE|Dir=In|Protocol=6|" + "".join(f"LPort={p}|" for p in ports.split(",") if p)
+            + (f"App={program}|" if program else "") + f"{extra}Name={name}|")
 
 
 MYSQL = {"port": 3306, "program": "mysqld.exe", "path": r"C:\MySQL\mysqld.exe", "network": True}
 
 
 def test_firewall_rules():
-    assert let_in(MYSQL, None) is None and let_in(MYSQL, []) == ""
-    assert let_in(MYSQL, [rule("r", "3000-4000,80")]) == "r" and let_in(MYSQL, [rule("r", "80")]) == ""
-    assert let_in(MYSQL, [rule("r", "*", program=r"c:\mysql\MYSQLD.exe")]) == "r" and let_in(MYSQL, [rule("r", "", program=r"C:\x.exe")]) == ""
-    assert let_in(MYSQL, [rule("r", "3306"), rule("no", "3306", allow=False)]) == ""
+    def who(*rules):
+        return let_in(MYSQL, firewall_rules(rules))
+    assert let_in(MYSQL, None) is None and who() == ""
+    assert who(rule("r", "80,3000-4000")) == "r" and who(rule("r", "80")) == "" and who(rule("r", "RPC")) == ""
+    assert who(rule("r", program=r"c:\mysql\MYSQLD.exe")) == "r" and who(rule("r", program=r"C:\x.exe")) == ""
+    assert who(rule("r", "3306"), rule("no", "3306", allow=False)) == ""
+    assert who(rule("r", "3306"), rule("no", "3306", allow=False, extra="RA4=10.0.0.5|")) == "r"
+    assert who(rule("store app", extra="AppPkgId=S-1-15-2-1|")) == "" and who(rule("service", extra="Svc=ssh|")) == ""
+    assert who(rule("everything")) == "everything"
     assert not warnings(healthy(ports__ports=[MYSQL]))       # the firewall blocks it
 
 
@@ -59,7 +65,7 @@ def test_small_things_are_not_warnings():
 
 
 def test_most_important_first():
-    found = warnings(healthy(ports__ports=[MYSQL], rules__rules=[rule("Port 3306", "3306")], windows__uac_prompt=0, updates__waiting=["KB1"],
+    found = warnings(healthy(ports__ports=[MYSQL], rules__lines=[rule("Port 3306", "3306")], windows__uac_prompt=0, updates__waiting=["KB1"],
                              hosts__entries=[("203.0.113.9", "a.example")]))
     assert ["MySQL" in found[0].text, "admin rights" in found[1].text, "waiting" in found[2].text, "hosts" in found[3].text] == [True] * 4
 
@@ -90,7 +96,7 @@ def test_healthy_pc():
     ({"startup__items": [item(signature="NotSigned", program=r"C:\Users\T\AppData\Local\Temp\a.exe")]}, "odd folder", DANGER),
     ({"startup__items": [item(command=r"wscript C:\a.vbs")]}, "runs a script", SUSPICIOUS),
     ({"ports__ports": [{"port": 11434, "program": "ollama.exe", "network": True}], "rules": None}, "couldn't tell", SUSPICIOUS),
-    ({"ports__ports": [MYSQL, {**MYSQL, "port": 33060}], "rules__rules": [rule("Port 3306", "3306"), rule("Port 33060", "33060")]},
+    ({"ports__ports": [MYSQL, {**MYSQL, "port": 33060}], "rules__lines": [rule("Port 3306", "3306"), rule("Port 33060", "33060")]},
      '3306 and 33060). If only this PC uses it, turn off the firewall rules "Port 3306" and "Port 33060"', SUSPICIOUS),
     ({"hosts__entries": [("203.0.113.9", "www.klikbca.com")]}, "www[.]klikbca[.]com", DANGER),
     ({"hosts__entries": [("203.0.113.9", "a.example"), ("203.0.113.9", "b.example")]}, "2 site names, such as a[.]example", SUSPICIOUS),
@@ -117,7 +123,7 @@ def test_scripts_only_read():
     assert verbs <= {"Get", "Test", "Where", "ForEach", "Select", "Sort", "Split", "New"}
     for _, script in PROBES.values():
         assert '"' not in script and not re.search(r"\.(?:Download|Install|Delete|Remove|Save)\w*\(", script)
-        assert set(re.findall(r"New-Object -ComObject (\S+?)[\s)]", script)) <= {"Shell.Application", "Microsoft.Update.Session", "WScript.Shell", "HNetCfg.FwPolicy2"}
+        assert set(re.findall(r"New-Object -ComObject (\S+?)[\s)]", script)) <= {"Shell.Application", "Microsoft.Update.Session", "WScript.Shell"}
 
 
 @pytest.mark.parametrize("text,asked", [

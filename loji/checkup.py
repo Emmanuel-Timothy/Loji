@@ -32,12 +32,10 @@ $s = Get-MpComputerStatus
         gone = [bool]($p -match '^[A-Za-z]:' -and -not (Test-Path -LiteralPath $p)) } }) }"""),
     "firewall": (40, r"""
 @{ profiles = @(Get-NetFirewallProfile | ForEach-Object { @{ name = [string]$_.Name; on = ([string]$_.Enabled -eq 'True') } }) }"""),
-    # Inbound rules that are switched on, for TCP or any protocol. Rules of a single Windows service or store app are left out.
-    "rules": (60, r"""
-@{ rules = @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object { $_.Enabled -and $_.Direction -eq 1 -and
-     ($_.Protocol -eq 6 -or $_.Protocol -eq 256) -and -not $_.serviceName -and -not $_.LocalAppPackageId } | ForEach-Object {
-   @{ name = [string]$_.Name; allow = ($_.Action -eq 1); ports = [string]$_.LocalPorts; from = [string]$_.RemoteAddresses;
-      program = [Environment]::ExpandEnvironmentVariables([string]$_.ApplicationName) } }) }"""),
+    # Straight from the registry: the firewall's own objects don't say that a rule is for one store app only.
+    "rules": (40, r"""
+$k = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules'
+@{ lines = @($k.GetValueNames() | ForEach-Object { [string]$k.GetValue($_) } | Where-Object { $_ -match '\|Active=TRUE\|' -and $_ -match '\|Dir=In\|' }) }"""),
     "windows": (40, r"""
 function V($path, $name) { (Get-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue).$name }
 $nt = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -179,10 +177,26 @@ _HIDDEN = re.compile(r"-e(?:nc\w*|c)?\s+[A-Za-z0-9+/=]{20,}|-w\w*\s+(?:hidden|1)
 _SCRIPTS = re.compile(r"\.(?:vbs|vbe|js|jse|wsf|hta|ps1|scr)(?:\"|\s|$)", re.IGNORECASE)
 
 
+def firewall_rules(lines: list[str]) -> list[dict]:
+    """Inbound rules for TCP or any protocol. "v2.31|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=3306|Name=MySQL|"
+    Rules that only count for one Windows service or store app are left out."""
+    out = []
+    for line in lines:
+        fields: dict[str, list[str]] = {}
+        for part in line.split("|"):
+            key, _, value = part.partition("=")
+            fields.setdefault(re.sub(r"\d*_\d+$", "", key), []).append(value)
+        first = {k: v[0] for k, v in fields.items()}
+        if first.get("Protocol", "6") != "6" or first.get("Svc", "*") not in ("", "*") or "AppPkgId" in fields or "PFN" in fields:
+            continue
+        out.append({"name": first.get("Name", ""), "allow": first.get("Action") == "Allow", "ports": ",".join(fields.get("LPort", [])),
+                    "program": os.path.expandvars(first.get("App", "")), "limited": any(k in fields for k in ("RA4", "RA6", "RA42", "RA62", "Profile", "IF", "IFType"))})
+    return out
+
+
 def _rule_fits(rule: dict, port: dict) -> bool:
-    if rule["program"] and rule["program"].lower() not in ("system", port.get("path", "").lower()):
-        return False
-    if rule["program"].lower() == "system" and port["program"].lower() != "system":
+    program = rule["program"].lower()
+    if program and program != (port["program"].lower() if program == "system" else port.get("path", "").lower()):
         return False
     for part in (rule["ports"] or "*").split(","):
         low, _, high = part.strip().partition("-")
@@ -196,9 +210,9 @@ def let_in(port: dict, rules: list[dict] | None) -> str | None:
     if rules is None:
         return None
     fits = [r for r in rules if _rule_fits(r, port)]
-    if any(not r["allow"] and r["from"] in ("", "*") for r in fits):     # blocking wins
+    if any(not r["allow"] and not r["limited"] for r in fits):     # blocking wins
         return ""
-    return next((r["name"] or "without a name" for r in fits if r["allow"] and not r["from"].startswith("127.")), "")
+    return next((r["name"] or "without a name" for r in fits if r["allow"]), "")
 
 
 def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple[list[Finding], list[str]]:
@@ -242,7 +256,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
 
     p = facts.get("ports")
     if p:
-        rules = (facts.get("rules") or {}).get("rules")
+        rules = firewall_rules(facts["rules"]["lines"]) if facts.get("rules") else None
         blocked: dict[str, list[int]] = {}
         unclear: dict[str, list[int]] = {}
         opened: dict[str, list[int]] = {}
@@ -265,8 +279,9 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
             where = f"port{'s' if len(numbers) > 1 else ''} {' and '.join(map(str, numbers))}"
             if names:
                 quoted = " and ".join(f'"{n}"' for n in dict.fromkeys(names))
-                add(SUSPICIOUS, f"Other devices on your network can reach {what} ({where}). If only this PC uses it, turn off the firewall "
-                                f"rule{'s' if len(set(names)) > 1 else ''} {quoted}.")
+                own = not any(n.startswith("@") for n in names)      # Windows's own rules have no readable name here
+                add(SUSPICIOUS, f"Other devices on your network can reach {what} ({where}). If only this PC uses it, turn "
+                                + (f"off the firewall rule{'s' if len(set(names)) > 1 else ''} {quoted}." if own else "it off in Windows."))
             else:
                 add(SUSPICIOUS, f"{what[0].upper() + what[1:]} listens to your network ({where}). I couldn't tell if the firewall blocks it.")
         for programs, meaning in ((opened, "Other devices on your network can also reach"), (blocked, "Listening, but blocked by the firewall"),
