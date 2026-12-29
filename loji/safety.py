@@ -717,6 +717,18 @@ _NEGATED = re.compile(r"\b(?:not|isn['’]?t|aren['’]?t|doesn['’]?t|don['’
 _SENTENCE = re.compile(r".+?(?:[.!?]+(?=\s|$)|[。！？]+|\n+|$)", re.DOTALL)
 
 
+def without_wrong_numbers(text: str, report: str, ports_only: bool = False) -> str:
+    """Leaves out sentences with a number the report doesn't have: she wrote port 33260 for 33060.
+    `ports_only`: in a later message, where other numbers may be about something else."""
+    known = set(re.findall(r"\d+", report))
+    return "".join(s for s in _SENTENCE.findall(text) if set(re.findall(r"\d{2,}", s)) <= known
+                   or ports_only and not re.search(r"\bports?\b|firewall|端口|防火墙", s, re.IGNORECASE)).strip()
+
+
+def first_warning(report: str) -> str:
+    return next((line for line in report.splitlines() if line.startswith(("⛔", "⚠️"))), "")
+
+
 def without_promises(text: str) -> str:
     """The model's comment without a report of its own and without "it's safe": it can't know that."""
     text = own_words(text)

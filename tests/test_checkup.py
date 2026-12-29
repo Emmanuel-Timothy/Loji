@@ -149,6 +149,27 @@ def test_chat(tmp_path, monkeypatch):
         assert "switched off" in r["reply"] and "🔎" not in r["reply"]
 
 
+def test_wrong_port_numbers_never_reach_him(tmp_path, monkeypatch):
+    facts = healthy(ports__ports=[MYSQL, {**MYSQL, "port": 33060}], rules__lines=[rule("Port 3306", "3306"), rule("Port 33060", "33060")])
+    monkeypatch.setattr("loji.server.run_checkup", lambda: judge(facts, DAY))
+    model = Model("[emotion: happy]\nMySQL is open. Turn off port 339060.")
+    with client(tmp_path, model, no_hermes) as c:
+        assert c.post("/chat", json={"message": "check my pc"}).json()["reply"].startswith("MySQL is open.\n\n🔎")
+        model.reply = "[emotion: happy]\nDisable the rules for ports 3306 and 33260."
+        r = c.post("/chat", json={"message": "apa yang harus aku perbaiki dulu?", "use_tools": False}).json()["reply"]
+        assert r.startswith("⚠️ Other devices") and "33060" in r and "33260" not in r
+        assert "Write in Indonesian" in model.sent[-1]["messages"][-1]["content"]
+
+
+def test_nothing_is_made_up_after_a_switched_off_check(tmp_path):
+    model = Model("[emotion: happy]\nI'm just a program, but I'm doing great! And you?")
+    with client(tmp_path, model, no_hermes) as c:
+        c.post("/chat", json={"message": "check my pc", "use_tools": False})
+        r = c.post("/chat", json={"message": "what should I fix first?", "use_tools": False}).json()["reply"]
+        assert "the PC check did not run" in model.sent[-1]["messages"][-1]["content"]
+        assert r == "I'm doing great! And you?"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_real_windows():
     facts = gather()
