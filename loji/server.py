@@ -33,7 +33,7 @@ from .persona import (ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_US
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
-from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
+from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, firewall_off, first_warning, has_report, own_words, render_reports,
                      without_downplaying, without_promises, without_wrong_numbers, worth_showing)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
@@ -226,7 +226,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         real = own_words(text)
         if last_reply and has_report(last_reply) and real:
             kept = without_wrong_numbers(real, last_reply + (message or ""), ports_only=True)
-            real = text = without_downplaying(kept, last_reply) or first_warning(last_reply) or real
+            kept = "" if kept != real or firewall_off(kept) else without_downplaying(kept, last_reply)
+            real = text = kept or first_warning(last_reply) or real
         if real == text.strip():
             return text
         language = reply_language(message or "", cfg.user_name)
@@ -431,7 +432,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         {"role": "system", "content": system_prompt(False, [])}, *history, {"role": "user", "content": message
                          + REPORT_REMINDER.format(user=cfg.user_name, report=report, language=language, advice=advice)}])
                     text, emotion = parse_reply(result.content)
-                    text = without_downplaying(without_wrong_numbers(without_promises(text), report + body.message), report)
+                    text = without_promises(text)
+                    right = without_wrong_numbers(text, report + body.message)
+                    if advice == CHECKUP_ADVICE and (right != text or firewall_off(text)):
+                        right = ""        # what is left makes no sense alone, and the report says it right
+                    text = without_downplaying(right, report)
                 except LLMError as e:
                     log.warning("The check is done, but the model could not comment on it: %s", e)
                 if level == DANGER:

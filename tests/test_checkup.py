@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from loji import safety
 from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, let_in, firewall_rules, render_checkup
 from tests.test_safety import Model, client, no_hermes
 
@@ -154,7 +155,7 @@ def test_wrong_port_numbers_never_reach_him(tmp_path, monkeypatch):
     monkeypatch.setattr("loji.server.run_checkup", lambda: judge(facts, DAY))
     model = Model("[emotion: happy]\nMySQL is open. Turn off port 339060.")
     with client(tmp_path, model, no_hermes) as c:
-        assert c.post("/chat", json={"message": "check my pc"}).json()["reply"].startswith("MySQL is open.\n\n🔎")
+        assert c.post("/chat", json={"message": "check my pc"}).json()["reply"].startswith("🔎")      # half a comment is worse than none
         model.reply = "[emotion: happy]\nDisable the rules for ports 3306 and 33260."
         r = c.post("/chat", json={"message": "apa yang harus aku perbaiki dulu?", "use_tools": False}).json()["reply"]
         assert r.startswith("⚠️ Other devices") and "33060" in r and "33260" not in r
@@ -185,3 +186,24 @@ def test_asked_in_indonesian(text, tmp_path, monkeypatch):
     monkeypatch.setattr("loji.server.run_checkup", lambda: judge(healthy(defender__realtime=False), DAY))
     with client(tmp_path, Model("[emotion: happy]\nHm."), no_hermes) as c:
         assert "🔎 Cek PC: Perlu kamu perhatikan" in c.post("/chat", json={"message": text}).json()["reply"]
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("Matikan firewall port 3306 dan 33060 jika hanya PC ini yang pakai.", True), ("Turn off the firewall for port 3306.", True),
+    ("matikan port 3306 dan 33060 di firewall", True), ("关闭防火墙的端口。", True),
+    ('Matikan aturan firewall "Port 3306".', False), ("Turn off the firewall rule.", False), ('关闭防火墙规则 "Port 3306"。', False),
+    ("Never turn off the firewall.", False), ("The firewall is off, turn it on.", False), ("防火墙已关闭，请打开。", False)])
+def test_the_firewall_stays_on(text, bad):
+    assert safety.firewall_off(text) is bad
+
+
+def test_wrong_advice_is_replaced(tmp_path, monkeypatch):
+    facts = healthy(ports__ports=[MYSQL], rules__lines=[rule("Port 3306", "3306")])
+    monkeypatch.setattr("loji.server.run_checkup", lambda: judge(facts, DAY))
+    for said in ("Matikan port 3307. Lainnya di bawah.", "Matikan firewall port 3306. Lainnya di bawah."):
+        (tmp_path / str(len(said))).mkdir()
+        model = Model("[emotion: happy]\n" + said)
+        with client(tmp_path / str(len(said)), model) as c:
+            ask = lambda m, tools=True: c.post("/chat", json={"message": m, "use_tools": tools}).json()["reply"]
+            assert ask("cek PC-ku").startswith("🔎")
+            assert ask("Yang mana dulu?", False).startswith("⚠️ Perangkat lain"), said

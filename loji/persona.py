@@ -246,13 +246,14 @@ ADVICE = {2: "It looks dangerous, so be clear and serious: don't open it, don't 
           1: "Tell {user} to be careful and how to make sure, such as asking the sender another way or typing the address by hand.",
           0: "No warning signs is not proof: say that nothing stood out, and never call it safe."}
 CHECKUP_ADVICE = ("Talk only about the FIRST warning in the report, because that is the most important one: why it matters and what to do. "
+                  "Write no port numbers, the report has them. If it names a firewall rule, only that rule gets turned off, never the firewall. "
                   "Don't mention the other warnings, just say the rest is below. If there are no warnings, say nothing urgent came up, but never "
                   "promise the PC is safe.")
 # On the newest message when her last reply had a report: left alone, the model reordered it and waved a warning away.
 AFTER_REPORT = ("\n\n[Not from {user}: your last reply had a report from a program. If this message is about it, stick to that report. Its warnings "
                 "(⛔ and ⚠️) are in order of importance, so the first one gets fixed first. Lines with • are not urgent. Use only what it says, never "
                 "play a warning down or say it can wait, and if the report doesn't answer the question, say so. Copy names and numbers exactly. "
-                "Write in {language}. Don't mention this note.]")
+                "If it names a firewall rule, only that rule gets turned off, never the firewall or a port. Write in {language}. Don't mention this note.]")
 # The same when the switch was off: she then invented results ("let me check... looks clean").
 AFTER_NO_CHECK = ("\n\n[Not from {user}: the PC check did not run, because access to this PC is switched off in the control window. So you know nothing "
                   "about this PC's security. If this message asks about it, say that nothing was checked and that {user} can switch it on there. "
