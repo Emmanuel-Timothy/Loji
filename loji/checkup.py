@@ -15,6 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .report_language import translate
 from .safety import BRANDS, DANGER, MARK, NOTE, SUSPICIOUS, Finding, _owns, _show, registered
 
 # Single quotes only: these go through the command line. Every script prints one JSON object.
@@ -391,10 +392,10 @@ def render_checkup(found: list[Finding], unknown: list[str], language: str = "En
     title, only_looked, attention, fine, couldnt = _HEAD.get(language, _HEAD["English"])
     warnings = sorted((f for f in found if f.level > NOTE), key=lambda f: -f.level)
     lines = [f"{MARK} {title}: {f'{attention} ({len(warnings)})' if warnings else fine}. {only_looked}"]
-    lines += [("⛔ " if f.level == DANGER else "⚠️ ") + f.text for f in warnings]
-    lines += ["• " + f.text for f in found if f.level == NOTE]
+    lines += [("⛔ " if f.level == DANGER else "⚠️ ") + translate(f.text, language) for f in warnings]
+    lines += ["• " + translate(f.text, language) for f in found if f.level == NOTE]
     if unknown:
-        lines.append(f"{couldnt}: {', '.join(unknown)}.")
+        lines.append(f"{couldnt}: {', '.join(translate(u, language) for u in unknown)}.")
     return "\n".join(lines)
 
 

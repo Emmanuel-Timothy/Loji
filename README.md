@@ -28,6 +28,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
 | `loji/safety.py` | "is this safe?": rules for links, messages, scripts, logs and files |
+| `loji/report_language.py` | the report lines in Indonesian and Chinese |
 | `loji/checkup.py` | read-only PC security checkup |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |

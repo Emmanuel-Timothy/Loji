@@ -31,4 +31,4 @@ The control window's switch turns this one off. Without Loji: `.\.venv\Scripts\p
 - The antivirus is asked through Windows (AMSI), in memory. If Defender's cloud protection is on, it may ask Microsoft about a file,
   as it does for every download.
 - The report is saved in the chat history. On Telegram it passes through Telegram's servers, like every message there.
-- Report lines are in English, the headline and her comment follow your language.
+- The report follows the language of your question. The Indonesian and Chinese lines are in `loji/report_language.py`.

@@ -21,7 +21,7 @@ jobs:
         if: always()
         env:
           PYTHONIOENCODING: utf-8
-        run: python -m pytest -v -s tests/test_safety.py tests/test_checkup.py
+        run: python -m pytest -v -s tests/test_safety.py tests/test_checkup.py tests/test_report_language.py
       - name: Real windows
         if: always()
         env:

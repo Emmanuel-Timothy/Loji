@@ -24,6 +24,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import PurePath
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from .report_language import translate
+
 NOTE, SUSPICIOUS, DANGER = 0, 1, 2
 MAX_TEXT = 400_000
 MAX_LINKS = 40
@@ -701,9 +703,9 @@ def render_reports(reports: list[Report], language: str = "English", limit: int 
     for r in reports:
         found = sorted(r.findings, key=lambda f: -f.level)
         lines = [f"{MARK} {title}, {r.what}: {verdicts[r.level]}"]
-        lines += [f"{_ICONS[f.level]} {f.text}" for f in found[:limit]]
+        lines += [f"{_ICONS[f.level]} {translate(f.text, language)}" for f in found[:limit]]
         if len(found) > limit:
-            lines.append(f"• and {len(found) - limit} smaller things.")
+            lines.append("• " + translate(f"and {len(found) - limit} smaller things.", language))
         out.append("\n".join(lines))
     return "\n\n".join(out)
 
