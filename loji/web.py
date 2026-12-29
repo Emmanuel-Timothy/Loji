@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from .llm import OllamaClient
+from .persona import reply_language
 
 NEWS, CHANGING = "news", "changing fact"
 KINDS = [NEWS, CHANGING, "lasting knowledge", "about the user", "about the assistant", "this computer", "task", "chat"]
@@ -21,10 +22,10 @@ kind:
 - "lasting knowledge": explanations, history, science, definitions, how something works.
 - "about the user": {user}'s own life, plans, feelings, family, school or work.
 - "about the assistant": {name} herself, how she is, what she likes, her features.
-- "this computer": this PC, its apps, files or time.
+- "this computer": this PC: its memory, disk, speed, temperature, battery, apps, files or time, also when it is about "now".
 - "task": writing, translating, coding, maths, or work on text in the message.
 - "chat": greetings, jokes, thanks, small talk, opinions.
-search: only for "{news}" and "{changing}": a short web search in the words of {user}, with the names from the earlier messages when the newest one refers to them. No year unless {user} says one. Never anything private about {user}. Empty when it isn't clear what to look up, and for all other kinds."""
+search: only for "{news}" and "{changing}": a short web search in the words and language of the newest message, never translated, with the names from the earlier messages when the newest one refers to them. No year unless {user} says one. Never anything private about {user}. Empty when it isn't clear what to look up, and for all other kinds."""
 
 EXAMPLES = [
     ("did you hear about the new iphone?", NEWS, "new iPhone"),
@@ -34,6 +35,8 @@ EXAMPLES = [
     ("harga emas hari ini berapa?", CHANGING, "harga emas hari ini"),
     ("听说OpenAI又发布了新模型", NEWS, "OpenAI 新模型 发布"),
     ("translate this: the president resigned today", "task", ""),
+    ("is my GPU hot right now?", "this computer", ""),
+    ("现在比特币多少钱？", CHANGING, "比特币 价格"),
     ("did you miss me today?", "about the assistant", ""),
 ]
 
@@ -49,7 +52,7 @@ def what_to_search(llm: OllamaClient, message: str, past: list[dict], name: str,
         messages += [{"role": "user", "content": f"Newest message: {text}"},
                      {"role": "assistant", "content": f'{{"kind": "{kind}", "search": "{search}"}}'}]
     before = "\n".join(f"{user if m['role'] == 'user' else name}: {' '.join(m['content'].split())[:300]}" for m in past[-4:])
-    messages.append({"role": "user", "content": (f"Earlier messages:\n{before}\n\n" if before else "") + f"Newest message: {message}"})
+    messages.append({"role": "user", "content": (f"Earlier messages:\n{before}\n\n" if before else "") + f"Newest message: {message}\n(Write the search in {reply_language(message, user)}.)"})
     answer = llm.ask_json(messages, SCHEMA) or {}
     kind, search = str(answer.get("kind", "")), " ".join(str(answer.get("search", "")).split())[:150]
     return kind, search if kind in (NEWS, CHANGING) else ""

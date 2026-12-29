@@ -110,7 +110,8 @@ def test_unusable_answers_mean_no_search(answer):
     model.answer = answer
     past = [{"role": "user", "content": "the F1\nrace"}, {"role": "assistant", "content": "Fun!"}]
     assert what_to_search(OllamaClient(cfg, httpx.MockTransport(model)), "who won?", past, "Loji", "Timothy", "today")[1] == ""
-    assert "Timothy: the F1 race\nLoji: Fun!" in model.checks[0][-1]["content"]
+    asked = model.checks[0][-1]["content"]
+    assert "Timothy: the F1 race\nLoji: Fun!" in asked and "search in English" in asked
 
 
 def test_worth_checking():
