@@ -284,7 +284,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
                                 + (f"off the firewall rule{'s' if len(set(names)) > 1 else ''} {quoted}." if own else "it off in Windows."))
             else:
                 add(SUSPICIOUS, f"{what[0].upper() + what[1:]} listens to your network ({where}). I couldn't tell if the firewall blocks it.")
-        for programs, meaning in ((opened, "Other devices on your network can also reach"), (blocked, "Listening, but blocked by the firewall"),
+        for programs, meaning in ((opened, "Other devices on your network can also reach"), (blocked, "Listening, but I found no firewall rule that lets others in"),
                                   (unclear, "Also listening to your network")):
             if programs:
                 shown = "; ".join(f"{n or 'unknown'} ({', '.join(map(str, ports[:3]))}{' and more' if len(ports) > 3 else ''})"
