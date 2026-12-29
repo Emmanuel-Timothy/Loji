@@ -151,7 +151,7 @@ class Model:
 
 
 def core(tmp_path, model, **changes):
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=False, memory_learn_after=0.05, user_name="Timothy", **changes)
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False, agent_enabled=False, memory_learn_after=0.05, user_name="Timothy", **changes)
     return TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(model))))
 
 
