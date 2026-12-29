@@ -3,6 +3,8 @@
 - Direct messages: only the accounts in DISCORD_OWNER_IDS are answered. Both share one private chat.
 - In a server: she answers whoever @mentions her or replies to her. Accounts are told apart by user ID, never by
   name; everyone who isn't an owner is a guest. The core keeps saved facts and private history out of servers.
+- /loji works for her owners wherever Discord lets them use apps added to their account: other servers, group
+  chats, direct messages with friends. Others read those answers, so they count as public too.
 - Connects outwards to Discord: no open port. Needs no privileged intents, because Discord always
   delivers the text of direct messages and of messages that mention the bot.
 """
@@ -22,6 +24,7 @@ from pathlib import Path
 import aiohttp
 import discord
 import yaml
+from discord import app_commands
 from discord.http import handle_message_parameters
 from dotenv import load_dotenv
 
@@ -34,6 +37,7 @@ log = logging.getLogger("loji.discord")
 MAX_LEN = 1900                      # Discord allows 2000 characters per message
 MAX_FILE = 20 * 1024 * 1024         # what the core reads (loji/attachments.py)
 MAX_FILES = 10
+MAX_FOLLOWUPS = 5                   # Discord's limit for one command where the bot isn't a member
 MAX_WAITING = 4                     # messages of guests being answered or waiting, all servers together
 MENTIONS = discord.AllowedMentions(everyone=False, users=False, roles=False, replied_user=True)
 PERMISSIONS = discord.Permissions(view_channel=True, send_messages=True, send_messages_in_threads=True,
@@ -221,10 +225,42 @@ class LojiChat:
         reply = r.get("reply") or "..."
         if speak:                           # she likes to add "(voice note sent)"
             reply = _SENT_RE.sub("", reply).strip() or reply
-        emoji = f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} " if self.s.show_emotion else ""
-        await self.send(m, emoji + reply)
+        await self.send(m, self.with_emoji(r, reply))
         if speak:
             await self.speak(m, core, reply)
+
+    def with_emoji(self, r: dict, reply: str) -> str:
+        return (f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} " if self.s.show_emotion else "") + reply
+
+    async def on_command(self, itx: discord.Interaction, text: str, file: discord.Attachment | None = None) -> None:
+        """/loji, which her owners can use in places she isn't a member of."""
+        if itx.user.id not in self.s.owners:
+            log.info("refused /loji from user id %s", itx.user.id)
+            await itx.response.send_message(f"This command is only for {self.s.owner_name}, sorry!", ephemeral=True)
+            return
+        await itx.response.defer(thinking=True)         # Discord wants a sign within 3 seconds
+        # Only her own direct messages are private. Anything else, or unclear, has other readers.
+        private = itx.guild_id is None and itx.context.dm_channel and not itx.context.private_channel
+        core = self.core(self.s.session_id if private else f"{self.s.session_id}-{itx.channel_id}")
+        extra = {"chat_only": True} if private else {"public": True}
+        try:
+            reply = self.too_much([file]) if file else ""
+            if not reply:
+                if file:
+                    extra["attachments"] = [(file.filename, await file.read())]
+                r = await asyncio.to_thread(core.chat, text, **extra)
+                reply = self.with_emoji(r, r.get("reply") or "...")
+        except CoreError as e:
+            log.warning("%s", e)
+            reply = f"⚠️ {e}" if private else "⚠️ My brain isn't answering right now. Try again later?"
+        except discord.HTTPException as e:
+            log.warning("couldn't download: %s", e)
+            reply = "⚠️ I couldn't download that from Discord. Try sending it again."
+        if not private:         # the others can't see what was typed into the command
+            asked = text if len(text) <= 300 else text[:300] + "..."
+            reply = "\n".join(f"> {line}" for line in asked.splitlines()) + "\n" + reply
+        for part in split_text(reply, MAX_LEN)[:MAX_FOLLOWUPS]:
+            await itx.followup.send(part, allowed_mentions=MENTIONS, suppress_embeds=True)
 
     @staticmethod
     def too_much(files: list[discord.Attachment]) -> str:
@@ -277,6 +313,27 @@ def make_client(chat: LojiChat) -> discord.Client:
     client = discord.Client(intents=discord.Intents(guilds=True, guild_messages=True, dm_messages=True),
                             proxy=chat.s.proxy or None, allowed_mentions=MENTIONS)
 
+    tree = app_commands.CommandTree(client)
+
+    @tree.command(name="loji", description="Chat with Loji, wherever you are")
+    @app_commands.describe(message="What you want to tell her", file="A picture or file for her to read")
+    @app_commands.allowed_installs(guilds=False, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def loji(itx: discord.Interaction, message: app_commands.Range[str, 1, 2000],
+                   file: discord.Attachment | None = None) -> None:
+        try:
+            await chat.on_command(itx, message, file)
+        except discord.HTTPException as e:
+            log.warning("couldn't answer /loji: %s", e)
+
+    async def add_command() -> None:
+        try:
+            await tree.sync()
+        except discord.HTTPException as e:
+            log.warning("couldn't add the /loji command: %s. Is User Install on, on the Installation page of the "
+                        "developer portal? See docs/discord.md", e)
+    client.setup_hook = add_command
+
     @client.event
     async def on_ready() -> None:
         chat.me = client.user
@@ -284,6 +341,8 @@ def make_client(chat: LojiChat) -> discord.Client:
                  ", ".join(map(str, chat.s.owners)), chat.s.core_url)
         log.info("Link to add her to a server: %s",
                  discord.utils.oauth_url(client.application_id, permissions=PERMISSIONS, scopes=("bot",)))
+        log.info("Link to add her to your account, for /loji everywhere: %s&integration_type=1",
+                 discord.utils.oauth_url(client.application_id, scopes=("applications.commands",)))
 
     @client.event
     async def on_message(m: discord.Message) -> None:

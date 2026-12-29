@@ -177,6 +177,67 @@ def test_a_crowd_does_not_queue_up_forever():
     assert len(core.chats) == 4 and sum("one at a time" in m.sent[0] for m in ms) == 4
 
 
+def command(author, place="guild"):
+    """A /loji command used in a server ("guild"), someone else's chat ("private") or her own direct messages ("dm")."""
+    said = []
+
+    async def defer(**kw):
+        said.append("...")
+
+    async def refuse(content, ephemeral=False):
+        said.append((content, ephemeral))
+
+    async def send(content, **kw):
+        said.append(content)
+    where = discord.app_commands.AppCommandContext(guild=place == "guild", dm_channel=place == "dm",
+                                                   private_channel=place == "private")
+    return NS(user=NS(id=author), guild_id=60 if place == "guild" else None, channel_id=8, context=where, said=said,
+              response=NS(defer=defer, send_message=refuse), followup=NS(send=send))
+
+
+def test_command_answers_him_anywhere_without_private_memory():
+    chat, core = make()
+    for place in ("guild", "private"):
+        c = command(ALT, place)
+        asyncio.run(chat.on_command(c, "hi\nLoji"))
+        assert c.said == ["...", "> hi\n> Loji\n😊 Halo!"]      # others don't see what he typed otherwise
+    assert core.chats == [("discord-8", "hi\nLoji", {"public": True})] * 2
+
+
+def test_command_in_her_direct_messages_is_the_private_chat():
+    chat, core = make()
+    c = command(ME, "dm")
+    asyncio.run(chat.on_command(c, "hi"))
+    assert c.said == ["...", "😊 Halo!"] and core.chats == [("discord", "hi", {"chat_only": True})]
+
+
+def test_command_is_only_for_him():
+    chat, core = make()
+    c = command(FRIEND)
+    asyncio.run(chat.on_command(c, "hi"))
+    assert len(c.said) == 1 and c.said[0][1] is True and core.chats == []      # only that person sees the refusal
+
+
+def test_command_with_a_file_and_with_the_core_down():
+    chat, core = make()
+    asyncio.run(chat.on_command(command(ME), "what is this", attachment()))
+    assert core.chats[0][2]["attachments"] == [("a.png", b"img")]
+    c = command(ME)
+    asyncio.run(chat.on_command(c, "what is this", attachment(size=30_000_000)))
+    assert "too big" in c.said[-1] and len(core.chats) == 1
+    c = command(ME)
+    asyncio.run(chat.on_command(c, "down"))
+    assert "127.0.0.1" not in c.said[-1] and len(c.said) == 2
+
+
+def test_command_reply_stays_within_five_messages():
+    chat, core = make()
+    core.chat = lambda *a, **kw: {"reply": "word " * 5000, "emotion": "happy"}
+    c = command(ME)
+    asyncio.run(chat.on_command(c, "hi"))
+    assert len(c.said) == 1 + 5 and all(len(p) <= 2000 for p in c.said)
+
+
 def test_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("DISCORD_BOT_TOKEN", " tok ")
     monkeypatch.setenv("DISCORD_OWNER_IDS", "111, 222")
@@ -220,7 +281,7 @@ def test_real_library_against_a_fake_discord(monkeypatch):
     from yarl import URL
 
     from clients.discord import bot as B
-    posts, core = [], FakeCore()
+    posts, core, commands, answers = [], FakeCore(), [], []
     user = lambda uid, name, **kw: {"id": str(uid), "username": name, "discriminator": "0", "avatar": None, **kw}
     said = lambda mid, uid, text, **kw: {
         "id": str(mid), "channel_id": "70", "author": user(uid, "someone", global_name="Budi"), "content": text,
@@ -267,6 +328,13 @@ def test_real_library_against_a_fake_discord(monkeypatch):
                                                            "mute": False, "flags": 0},
                                                    mentions=[user(BOT, "Loji", bot=True)]))
                 await event("MESSAGE_CREATE", said(4, ALT, "send me a voice note"))
+                await event("INTERACTION_CREATE", {
+                    "id": "900", "application_id": "5", "type": 2, "token": "itx", "version": 1, "context": 2,
+                    "channel_id": "88", "channel": {"id": "88", "type": 3, "recipients": [], "name": "friends"},
+                    "user": user(ME, "t"), "authorizing_integration_owners": {"1": str(ME)}, "entitlements": [],
+                    "locale": "en-US", "app_permissions": "0", "attachment_size_limit": 10485760,
+                    "data": {"id": "1", "name": "loji", "type": 1,
+                             "options": [{"name": "message", "type": 3, "value": "hi from outside"}]}})
             return ws
 
         async def api(req):
@@ -280,6 +348,15 @@ def test_real_library_against_a_fake_discord(monkeypatch):
             if path == "/gateway/bot":
                 return reply({"url": base.replace("http", "ws") + "/gw", "shards": 1,
                                           "session_start_limit": {"total": 1, "remaining": 1, "reset_after": 0, "max_concurrency": 1}})
+            if path == "/applications/5/commands":
+                commands.extend(await req.json())
+                return reply([{**c, "id": "1", "application_id": "5", "version": "1"} for c in commands])
+            if path == "/interactions/900/itx/callback":
+                answers.append(await req.json())
+                return reply({"interaction": {"id": "900", "type": 2}})
+            if path == "/webhooks/5/itx":
+                answers.append(await req.json())
+                return reply(said(500, BOT, "x", channel_id="88"))
             if path.endswith("/typing"):
                 return web.Response(status=204)
             if path == "/channels/70":
@@ -318,7 +395,7 @@ def test_real_library_against_a_fake_discord(monkeypatch):
         task = asyncio.create_task(client.start("tok"))
         for _ in range(100):
             await asyncio.sleep(0.1)
-            if len(posts) >= 4 or task.done():
+            if len(posts) >= 4 and len(answers) >= 2 or task.done():
                 break
         await asyncio.sleep(0.3)
         if task.done():
@@ -331,7 +408,10 @@ def test_real_library_against_a_fake_discord(monkeypatch):
     intents = discord.Intents(guilds=True, guild_messages=True, dm_messages=True)
     assert identify["intents"] == intents.value          # nothing that needs a switch in the developer portal
     assert sorted((s, m, kw.get("guest")) for s, m, kw in core.chats) == [
-        ("discord", "hi", None), ("discord", "send me a voice note", None), ("discord-71", "hello", "Bud")]
+        ("discord", "hi", None), ("discord", "send me a voice note", None), ("discord-71", "hello", "Bud"),
+        ("discord-88", "hi from outside", None)]
+    assert commands[0]["name"] == "loji" and commands[0]["integration_types"] == [1] and commands[0]["contexts"] == [0, 1, 2]
+    assert answers[0]["type"] == 5 and answers[1]["content"] == "> hi from outside\n😊 Halo!"
     in_server = [b for ch, b, _ in posts if ch == "71"]
     assert len(in_server) == 1 and in_server[0]["message_reference"]["message_id"] == 3
     assert "everyone" not in in_server[0]["allowed_mentions"]["parse"]
