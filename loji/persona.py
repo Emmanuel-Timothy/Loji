@@ -142,7 +142,10 @@ APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does th
 # When the core found that the message is about something newer than the model (loji/web.py).
 LOOK_UP = ("\n\n[Not from {user}: this is about something recent or something that changes, and what you know about it is out of date. "
            "Call web_search with \"{search}\" now, before writing anything. Then react to what {user} said with what you found, in your own "
-           "voice, with the date of the news if it has one, and name the site. If the results don't fit, say you couldn't find it, and don't guess. "
+           "voice. Always name the site it is from and the date of the news. Today is {today}: only call something 'yesterday', 'just' or 'last night' "
+           "if its date says so. If the newest result is older than what {user} talks about, say you only found older news from that date and "
+           "can't confirm the new one; {user} may simply know more than you, so never tease or correct {user} about it. If the results don't fit, "
+           "say you couldn't find it, and don't guess. For security news say what to update, never that {user} is safe. "
            "Don't mention this note.]")
 # Sent once more when she answered without searching.
 NOT_LOOKED_UP = ("\n\n[Not from {user}: you answered without searching, so your answer may be old or made up. Call web_search with "

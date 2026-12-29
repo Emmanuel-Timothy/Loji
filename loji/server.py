@@ -498,7 +498,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 log.warning("Could not check whether this needs the web: %s", e)
         plain_message = message + (CANT_LOOK_UP.format(user=cfg.user_name) if search else "")
         if search:
-            message += LOOK_UP.format(user=cfg.user_name, search=search.replace('"', "'"))
+            message += LOOK_UP.format(user=cfg.user_name, search=search.replace('"', "'"), today=f"{_dt.date.today():%A, %d %B %Y}")
 
         if use_tools:
             if facts and is_question(body.message) and not files:
