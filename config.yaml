@@ -14,6 +14,7 @@ agent:
   # Needs `hermes gateway` running; if it isn't, Loji answers without tools.
   enabled: true
   hermes_url: http://127.0.0.1:8642   # API key: HERMES_API_KEY in .env
+  look_up_news: true          # she checks the web by herself when you bring up something recent, see docs/web.md
   timeout_seconds: 300
   poll_seconds: 1.0
 
@@ -29,7 +30,7 @@ library:
   folder: data/library        # put documents here, subfolders too; a full path works as well
   model: qwen3-embedding:0.6b # turns text into vectors, on the CPU. Changing it makes her read everything again
   passages: 5                 # how many she gets per message, at most
-  min_similarity: 0.5         # 0 to 1; higher = she uses documents only when they fit really well
+  min_similarity: 0.4         # 0 to 1; higher = she uses documents only when they fit really well
   port: 54329                 # her own PostgreSQL, on this PC only
 
 telegram:

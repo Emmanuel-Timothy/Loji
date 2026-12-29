@@ -33,7 +33,7 @@ DIMENSIONS = 1024
 BATCH = 4                                     # small, so a question never waits long behind it
 RESCAN_SECONDS = 60
 NEAREST = 20
-ASKED_EXTRA = 0.12                            # how much lower the bar is when he names his notes himself
+ASKED_EXTRA = 0.03                            # how much lower the bar is when he names his notes himself
 CLOUD_ONLY = 0x400000                         # Windows: reading this file would download it (OneDrive)
 
 SCHEMA = f"""

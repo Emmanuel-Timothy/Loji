@@ -139,6 +139,19 @@ APP_NOT_USED = ("\n\n[Not from {user}: you called no loji_apps tool that does th
                 "conversation don't count. If it only asks a question, answer it. Write your reply in {language}. "
                 "Don't mention this note.]")
 
+# When the core found that the message is about something newer than the model (loji/web.py).
+LOOK_UP = ("\n\n[Not from {user}: this is about something recent or something that changes, and what you know about it is out of date. "
+           "Call web_search with \"{search}\" now, before writing anything. Then react to what {user} said with what you found, in your own "
+           "voice, with the date of the news if it has one, and name the site. If the results don't fit, say you couldn't find it, and don't guess. "
+           "Don't mention this note.]")
+# Sent once more when she answered without searching.
+NOT_LOOKED_UP = ("\n\n[Not from {user}: you answered without searching, so your answer may be old or made up. Call web_search with "
+                 "\"{search}\" now, and answer the message above from the results. Write your reply in {language}. Don't mention this note.]")
+# The same when she can't reach the web.
+CANT_LOOK_UP = ("\n\n[Not from {user}: this is about something recent or something that changes, and you can't check the web right now. "
+                "Say that honestly in a few words, and don't state what happened as if you knew. You can still react and ask {user} about it. "
+                "Don't mention this note.]")
+
 # {tone} in TOOLS_REMINDER. Decided by the core: left to itself the model joked about a failed exam.
 PLAYFUL = "warm and a little playful, in one to three short sentences and fresh words"
 # Once {user} feels better she may play again, but not with the bad news: "you come crying when you fail" was a real reply.
@@ -288,6 +301,12 @@ LIBRARY_NOTHING = """
 
 [Not from {user}: you looked through {user}'s documents and found nothing that fits this message. If {user} asked what is \
 in them, say that honestly and don't make anything up. Reply in {language}. Don't mention this note.]"""
+# The same when she can search the web
+LIBRARY_NOTHING_WEB = """
+
+[Not from {user}: you looked through {user}'s documents and found nothing that fits this message. If {user} asked what is \
+in them, say that first. Then, if the web can answer it, search the web and say that this part is from the web. Don't make \
+anything up. Reply in {language}. Don't mention this note.]"""
 LIBRARY_OFF = """
 
 [Not from {user}: your library, where {user}'s documents are, can't be opened right now, so you can't look anything up in \

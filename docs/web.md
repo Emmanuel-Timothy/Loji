@@ -1,0 +1,20 @@
+# Current news
+
+When you bring up something recent ("omg Nvidia just announced new cards", "katanya timnas menang semalem"), Loji
+looks it up by herself and reacts to what she found, with the site it is from. You don't have to ask her to search.
+
+- Works in the chat window and on Telegram while the internet switch in the control window is on, and needs Hermes
+  ([hermes-setup.md](hermes-setup.md)). Discord stays chat only.
+- With the switch off she says she can't check, instead of making something up.
+- Your own news ("I got a new phone") isn't searched.
+
+## How it works (`loji/web.py`)
+1. Before she answers, her main model sorts the message: news, a fact that changes (prices, weather, versions), or
+   something that needs no web. For the first two it writes a short search.
+2. That search goes to Hermes with your message, as the first thing to do.
+3. Hermes reports which tools were used. If she answered without searching, she is asked once more.
+
+The search words go to the search service that Hermes uses. They are told to leave out anything private.
+
+Turn it off with `look_up_news: false` in `config.yaml` (`agent:`). She can still search when you ask.
+Test it with the real model: `python -m evals.web_test`, and `--talk` for whole replies.

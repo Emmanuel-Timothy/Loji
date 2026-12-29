@@ -15,6 +15,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Security checks, "is this safe?" and "check my PC" (look only): see [docs/security.md](docs/security.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Library: she looks things up in your own documents (PostgreSQL + pgvector), see [docs/library.md](docs/library.md)
+- Current news: she checks the web by herself when you bring up something recent, see [docs/web.md](docs/web.md)
 - Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
 - Memory: she saves lasting facts about you by herself, see [docs/memory.md](docs/memory.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
@@ -28,6 +29,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/memory.py` | picks lasting facts out of chats, forgets on request ([docs/memory.md](docs/memory.md)) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
+| `loji/web.py` | notices when a message needs the web |
 | `loji/library.py`, `loji/postgres.py` | document search, and the PostgreSQL server it runs on |
 | `loji/safety.py` | "is this safe?": rules for links, messages, scripts, logs and files |
 | `loji/report_language.py` | the report lines in Indonesian and Chinese |
