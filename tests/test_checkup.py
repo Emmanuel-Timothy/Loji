@@ -1,0 +1,115 @@
+"""PC checkup: judging made-up answers from Windows, and one real run on Windows."""
+import datetime as dt
+import re
+import sys
+
+import pytest
+
+from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, render_checkup
+from tests.test_safety import Model, client, no_hermes
+
+DAY = dt.date(2026, 12, 27)
+
+
+def item(name="App", command=r'"C:\Program Files\App\app.exe"', program=r"C:\Program Files\App\app.exe", **kw):
+    return {"name": name, "command": command, "program": program, "where": "startup", "off": False, "exists": True,
+            "signature": "Valid", "signer": "App Inc", **kw}
+
+
+def healthy(**changes):
+    facts = {
+        "defender": {"on": True, "realtime": True, "mode": "Normal", "tamper": True, "signature_age": 0, "scan_age": 2, "full_scan_age": 4294967295},
+        "antivirus": {"products": [{"name": "Windows Defender", "on": True}]},
+        "firewall": {"profiles": [{"name": n, "on": True} for n in ("Domain", "Private", "Public")]},
+        "windows": {"build": 26200, "version": "25H2", "uac": 1, "uac_prompt": 5, "rdp_off": 1, "smb1": None, "secure_boot": 1,
+                    "restart": False, "bitlocker": 1},
+        "updates": {"last": "2026-12-10", "waiting": []},
+        "startup": {"items": [item()]},
+        "ports": {"ports": [{"port": 445, "program": "System", "network": True}, {"port": 11434, "program": "ollama.exe", "network": False}]},
+        "hosts": {"entries": [("127.0.0.1", "localhost")]},
+    }
+    for path, value in changes.items():
+        part, _, key = path.partition("__")
+        if key:
+            facts[part][key] = value
+        else:
+            facts[part] = value
+    return facts
+
+
+def warnings(facts):
+    return [f for f in judge(facts, DAY)[0] if f.level >= SUSPICIOUS]
+
+
+def test_healthy_pc():
+    found, unknown = judge(healthy(), DAY)
+    assert not [f for f in found if f.level >= SUSPICIOUS] and not unknown
+    assert "nothing urgent found. I only looked" in render_checkup(found, unknown)
+
+
+@pytest.mark.parametrize("change,words,level", [
+    ({"defender__realtime": False}, "isn't watching", DANGER),
+    ({"defender__signature_age": 20}, "20 days old", SUSPICIOUS),
+    ({"firewall__profiles": [{"name": "Public", "on": False}]}, "off for: Public", DANGER),
+    ({"windows__build": 19045}, "Windows 10", SUSPICIOUS), ({"windows__uac": 0}, "User Account Control", DANGER),
+    ({"windows__rdp_off": 0}, "Remote Desktop", SUSPICIOUS), ({"windows__restart": True}, "restart", SUSPICIOUS),
+    ({"updates__last": "2026-09-01"}, "117 days ago", SUSPICIOUS), ({"updates__waiting": "One"}, "1 update is waiting: One", SUSPICIOUS),
+    ({"startup__items": [item(command="powershell -w hidden -enc " + "QUJD" * 9)]}, "hidden or downloaded", DANGER),
+    ({"startup__items": [item(signature="NotSigned", program=r"C:\Users\T\AppData\Local\Temp\a.exe")]}, "odd folder", DANGER),
+    ({"startup__items": [item(command=r"wscript C:\a.vbs")]}, "runs a script", SUSPICIOUS),
+    ({"ports__ports": [{"port": 11434, "program": "ollama.exe", "network": True}]}, "Ollama", SUSPICIOUS),
+    ({"hosts__entries": [("203.0.113.9", "www.klikbca.com")]}, "www[.]klikbca[.]com", SUSPICIOUS),
+])
+def test_problems(change, words, level):
+    found = warnings(healthy(**change))
+    assert len(found) == 1 and words in found[0].text and found[0].level == level, found
+
+
+def test_other_antivirus_and_switched_off_startup():
+    facts = healthy(defender__realtime=False, antivirus={"products": [{"name": "Windows Defender", "on": False}, {"name": "ESET", "on": True}]},
+                    startup__items=[item(off=True, command="mshta http://x")])
+    assert not warnings(facts) and any("ESET" in f.text for f in judge(facts, DAY)[0])
+
+
+def test_no_answer_is_never_good_news():
+    found, unknown = judge(dict.fromkeys(healthy()), DAY)
+    assert found == []
+    assert {"antivirus", "firewall", "open ports", "startup programs", "waiting updates", "hosts file"} <= set(unknown)
+
+
+def test_scripts_only_read():
+    verbs = set(re.findall(r"\b([A-Z][a-z]+)-[A-Z]\w+", " ".join(s for _, s in PROBES.values())))
+    assert verbs <= {"Get", "Test", "Where", "ForEach", "Select", "Sort", "Split", "New"}
+    for _, script in PROBES.values():
+        assert '"' not in script and not re.search(r"\.(?:Download|Install|Delete|Remove|Save)\w*\(", script)
+        assert set(re.findall(r"New-Object -ComObject (\S+?)[\s)]", script)) <= {"Shell.Application", "Microsoft.Update.Session", "WScript.Shell"}
+
+
+@pytest.mark.parametrize("text,asked", [
+    ("check my pc", True), ("Check my PC's security please", True), ("is my pc safe?", True), ("run a security check", True),
+    ("am I hacked?", True), ("is my firewall on?", True), ("which open ports are on my pc", True), ("scan my laptop for viruses", True),
+    ("cek pc aku dong", True), ("pc ku aman gak?", True), ("cek keamanan laptopku", True), ("检查一下我的电脑", True), ("我的电脑安全吗", True),
+    ("how do I check my pc for viruses?", False), ("what is a firewall?", False), ("check my pc's RAM", False), ("how much disk space is left on my pc", False),
+    ("is this safe?", False), ("hi", False), ("open notepad on my pc", False), ("my pc is slow", False),
+])
+def test_asks_for_checkup(text, asked):
+    assert asks_for_checkup(text) is asked
+
+
+def test_chat(tmp_path, monkeypatch):
+    monkeypatch.setattr("loji.server.run_checkup", lambda: judge(healthy(defender__realtime=False), DAY))
+    with client(tmp_path, Model("[emotion: happy]\nYour PC is safe. Turn Defender back on."), no_hermes) as c:
+        r = c.post("/chat", json={"message": "check my pc"}).json()
+        assert r["reply"].startswith("Turn Defender back on.\n\n🔎 PC checkup: Needs your attention (1)") and r["emotion"] == "concerned"
+        r = c.post("/chat", json={"message": "check my pc", "use_tools": False}).json()
+        assert "switched off" in r["reply"] and "🔎" not in r["reply"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_real_windows():
+    facts = gather()
+    for name, value in facts.items():
+        print(name, value)
+    print(render_checkup(*judge(facts)))
+    for name in ("firewall", "windows", "startup", "ports", "hosts", "updates"):
+        assert facts[name] is not None, name

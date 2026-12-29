@@ -12,6 +12,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
 - Files and pictures from the chat window and Telegram: done, see [docs/files.md](docs/files.md)
 - Discord bot, chat only (your accounts in direct messages, friends in a server): see [docs/discord.md](docs/discord.md)
+- Security checks, "is this safe?" and "check my PC" (look only): see [docs/security.md](docs/security.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
@@ -24,6 +25,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/db.py` | SQLite: `messages` (history) and `facts` (long-term memory) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
+| `loji/safety.py` | "is this safe?": rules for links, messages, scripts, logs and files |
+| `loji/checkup.py` | read-only PC security checkup |
 | `loji/hermes.py` | Hermes Agent API client (Runs API, approvals) |
 | `loji/sysinfo.py` | read-only system info MCP server for Hermes |
 | `loji/apps.py`, `loji/winui.py` | open and use listed apps: MCP server for Hermes, and its Windows side |

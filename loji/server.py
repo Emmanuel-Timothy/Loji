@@ -21,16 +21,19 @@ from pydantic import BaseModel, Field, model_validator
 
 from .apps import APPS_FILE, AppError, Apps, asks_for_app, make_apps, was_done
 from .attachments import MAX_BYTES, AttachmentError, read_all, render
+from .checkup import asks_for_checkup, render_checkup, run_checkup
 from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, EMOTIONS, LESSON_REMINDER,
-                      NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, SPOKEN_REMINDER, TONE_REMINDER,
+from .persona import (ADVICE, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
+                      NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
+from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, own_words, render_reports,
+                     without_promises, worth_showing)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -41,6 +44,14 @@ log = logging.getLogger("uvicorn.error")
 NOT_DONE = {"English": "I didn't actually get that done in {app} just now, sorry. Can you ask me once more?",
             "Indonesian": "Maaf, yang barusan di {app} sebenarnya belum aku lakukan. Coba minta sekali lagi, ya?",
             "Chinese": "抱歉，刚才在 {app} 里的操作其实没有完成。可以再说一次吗？"}
+
+
+NOT_CHECKED = {"English": "I haven't checked anything just now. Send me the link, file or text and ask \"is this safe?\", or say \"check my PC\".",
+               "Indonesian": "Barusan aku belum mengecek apa pun. Kirim link, file atau teksnya dan tanya \"ini aman gak?\", atau bilang \"cek PC-ku\".",
+               "Chinese": "我刚才还没有检查任何东西。把链接、文件或文字发给我，问“这个安全吗？”，或者说“检查我的电脑”。"}
+SWITCHED_OFF = {"English": "My access to this PC is switched off, so I didn't look. You can turn it on in the control window.",
+                "Indonesian": "Aksesku ke PC ini sedang dimatikan, jadi aku tidak mengeceknya. Kamu bisa menyalakannya di jendela kontrol.",
+                "Chinese": "我对这台电脑的访问已关闭，所以没有检查。你可以在控制窗口里打开。"}
 
 
 def is_question(message: str) -> bool:
@@ -142,11 +153,12 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         default = cfg.agent_enabled if switch is None else switch
         return default if requested is None else requested
 
-    def system_prompt(tools: bool = False) -> str:
+    def system_prompt(tools: bool = False, checks: bool = True) -> str:
         facts = [f["fact"] for f in app.state.store.list_facts()]
         return build_system_prompt(cfg.persona_name, cfg.user_name, facts,
                                    f"{_dt.date.today():%A, %d %B %Y}" if tools else None,
-                                   voice=all_installed(cfg.voice_dir))
+                                   voice=all_installed(cfg.voice_dir)) + (
+            SECURITY_PROMPT.format(user=cfg.user_name) if checks else "")
 
     def with_files(message: str, files: list[dict], question: str, budget: int) -> tuple[str, int]:
         text, used = render(files, question, budget)
@@ -200,7 +212,15 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         text, emotion = parse_reply(result.output)
         if message is not None and talks_like_an_assistant(message, text):
             text = without_stock_lines(text) or text
-        return say(session_id, text, emotion, used_tools)
+        return say(session_id, honest(text, message), emotion, used_tools)
+
+    def honest(text: str, message: str | None) -> str:
+        """A report in the model's own text is copied from an earlier one: nothing was checked."""
+        real = own_words(text)
+        if real == text.strip():
+            return text
+        language = reply_language(message or "", cfg.user_name)
+        return real or NOT_CHECKED.get(language, NOT_CHECKED["English"])
 
     def say(session_id: str, text: str, emotion: str, used_tools: bool = True) -> ChatOut:
         msg_id = app.state.store.add_message(session_id, "assistant", text or "...", emotion)
@@ -252,18 +272,51 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 "hermes": (h.ping() if h else None), "voice": all_installed(cfg.voice_dir),
                 "emotions": list(EMOTIONS)}
 
-    async def read_files(body: ChatIn) -> list:
+    async def read_files(body: ChatIn, check: bool = False) -> list:
         if not body.attachments:
             return []
         try:
             return await run_in_threadpool(read_all, [(f.name, f.data) for f in body.attachments],
-                                           body.message, app.state.llm.look, cfg.vision_max_scans)
+                                           body.message, app.state.llm.look, cfg.vision_max_scans,
+                                           check_file if check else None, asks_if_safe(body.message))
         except AttachmentError as e:
             raise HTTPException(422, str(e))
         except VisionMissing as e:
             raise HTTPException(503, str(e))
         except LLMError as e:
             raise HTTPException(502, str(e))
+
+    async def security_report(body: ChatIn, files: list, past: list[dict]) -> tuple[str, str, int] | None:
+        """(report, advice for the model, level) when this message calls for a check. The checks only read."""
+        store: Store = app.state.store
+        language = reply_language(body.message, cfg.user_name)
+        if not files and asks_for_checkup(body.message):
+            if not tools_on(body.use_tools):
+                return SWITCHED_OFF.get(language, SWITCHED_OFF["English"]), "", 0
+            result = await run_in_threadpool(run_checkup)
+            if result is None:
+                return "The checkup only works on Windows.", "", 0
+            return render_checkup(*result, language), CHECKUP_ADVICE, max((f.level for f in result[0]), default=0)
+        reports: list[Report] = []
+        if asks_if_safe(body.message):
+            reports = [f.check for f in files if f.check]
+            own = check_message(body.message) if not files or find_links(body.message) else None
+            if own:
+                reports.append(own)
+            elif not files:       # "is it safe?" about what he sent just before
+                for m in reversed([m for m in past if m["role"] == "user"][-3:]):
+                    reports = [Report.from_dict(r) for r in store.file_checks(m["id"])]
+                    if not reports and find_links(m["content"]):
+                        reports = [check_message(m["content"])]
+                    if reports:
+                        break
+            reports = [r for r in reports if worth_showing(r, body.message)]
+        else:                     # he didn't ask, but this he should know
+            reports = [f.check for f in files if f.check and f.check.level == DANGER]
+        if not reports:
+            return None
+        level = max(r.level for r in reports)
+        return render_reports(reports, language), ADVICE[level].format(user=cfg.user_name), level
 
     async def public_chat(body: ChatIn) -> ChatOut:
         """A chat other people read. No facts, no tools, and its history never mixes with a private one."""
@@ -311,7 +364,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         if store.list_pending(body.session_id):
             raise HTTPException(409, "An action is waiting for approval: POST /chat/confirm first "
                                      "(GET /pending lists it).")
-        files = await read_files(body)
+        files = await read_files(body, check=not body.chat_only)
         message, budget = body.message, cfg.attachment_tokens
         if files:
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
@@ -334,6 +387,25 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             mid = store.add_message(body.session_id, "user", body.message)
             if files:
                 store.add_attachments(mid, files)
+                store.add_file_checks(mid, [f.check.to_dict() for f in files if f.check])
+
+        checked = None if body.chat_only else await security_report(body, files, past)
+        if checked:
+            # Straight to the model without tools, so nothing in a bad file or link can make her open it.
+            report, advice, level = checked
+            text, emotion = "", "neutral"
+            if advice:
+                try:
+                    result = await run_in_threadpool(app.state.llm.chat, [
+                        {"role": "system", "content": system_prompt()}, *history, {"role": "user", "content": message
+                         + REPORT_REMINDER.format(user=cfg.user_name, report=report, language=language, advice=advice)}])
+                    text, emotion = parse_reply(result.content)
+                    text = without_promises(text)
+                except LLMError as e:
+                    log.warning("The check is done, but the model could not comment on it: %s", e)
+                emotion = "concerned" if level == DANGER else emotion
+            store_user_message()
+            return say(body.session_id, f"{text}\n\n{report}" if text else report, emotion, used_tools=False)
 
         if use_tools:
             if app.state.hermes is None:
@@ -386,7 +458,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
         if how != PLAYFUL:
             message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))
-        system = system_prompt() + (CHAT_ONLY_PROMPT.format(user=cfg.user_name) if body.chat_only else "")
+        system = system_prompt(checks=not body.chat_only) + (CHAT_ONLY_PROMPT.format(user=cfg.user_name) if body.chat_only else "")
         messages = [{"role": "system", "content": system}, *history,
                     {"role": "user", "content": message}]
         try:
@@ -394,6 +466,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
+        text = honest(text, body.message)
         store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id)
