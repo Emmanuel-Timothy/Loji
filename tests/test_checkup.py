@@ -178,3 +178,10 @@ def test_real_windows():
     print(render_checkup(*judge(facts)))
     for name in ("firewall", "rules", "windows", "startup", "ports", "hosts", "updates"):
         assert facts[name] is not None, name
+
+
+@pytest.mark.parametrize("text", ["Cek keamanan PC-ku", "cek PC-ku", "cek pc ku", "Cek keamanan komputerku", "cek laptop-ku dong", "PC-ku aman gak?"])
+def test_asked_in_indonesian(text, tmp_path, monkeypatch):
+    monkeypatch.setattr("loji.server.run_checkup", lambda: judge(healthy(defender__realtime=False), DAY))
+    with client(tmp_path, Model("[emotion: happy]\nHm."), no_hermes) as c:
+        assert "🔎 Cek PC: Perlu kamu perhatikan" in c.post("/chat", json={"message": text}).json()["reply"]

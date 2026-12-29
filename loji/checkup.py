@@ -391,11 +391,11 @@ _HEAD = {"English": ("PC checkup", "I only looked and changed nothing.", "Needs 
 def render_checkup(found: list[Finding], unknown: list[str], language: str = "English") -> str:
     title, only_looked, attention, fine, couldnt = _HEAD.get(language, _HEAD["English"])
     warnings = sorted((f for f in found if f.level > NOTE), key=lambda f: -f.level)
-    lines = [f"{MARK} {title}: {f'{attention} ({len(warnings)})' if warnings else fine}. {only_looked}"]
+    lines = [f"{MARK} {title}: {f'{attention} ({len(warnings)})' if warnings else fine}{'。' if language == 'Chinese' else '. '}{only_looked}"]
     lines += [("⛔ " if f.level == DANGER else "⚠️ ") + translate(f.text, language) for f in warnings]
     lines += ["• " + translate(f.text, language) for f in found if f.level == NOTE]
     if unknown:
-        lines.append(f"{couldnt}: {', '.join(translate(u, language) for u in unknown)}.")
+        lines.append(f"{couldnt}: {', '.join(translate(u, language) for u in unknown)}{'。' if language == 'Chinese' else '.'}")
     return "\n".join(lines)
 
 
@@ -408,8 +408,8 @@ _ASKS = re.compile(
     r"|\b(?:am i|have i been|was i|did i get) (?:being )?hacked\b"
     r"|\b(?:is|are|do i have|does|which|what|any|show|list|check)\b[^.\n]{0,30}\bmy (?:pc['’]s |computer['’]s )?(?:windows )?(?:firewall|open ports|startup (?:programs|apps)|antivirus|defender)\b"
     rf"|\b(?:open ports|startup (?:programs|apps))\b[^.\n]{{0,20}}\b(?:on|of|in) (?:my|this) {_PC}\b"
-    rf"|\b(?:cek|periksa|scan|check)\b[^.\n]{{0,25}}\b{_PC}(?:ku|nya)?\b(?:\s*(?:$|[?.!,])|\s+(?:ini|aku|saya|gue|dong|ya)\b|[^.\n]{{0,40}}\b(?:aman|keamanan|virus|port|firewall))"
-    rf"|\b(?:cek|periksa)\b[^.\n]{{0,10}}\bkeamanan\b[^.\n]{{0,20}}\b{_PC}\w*|\b(?:pc|laptop|komputer)(?:ku|nya)?\b(?:\s+(?:ini|aku|saya|gue))?\s+(?:\w+\s+)?(?:aman|kena virus|diretas|kena hack)\b"
+    rf"|\b(?:cek|periksa|scan|check)\b[^.\n]{{0,25}}\b{_PC}(?:-?\s?(?:ku|nya))?\b(?:\s*(?:$|[?.!,])|\s+(?:ini|aku|saya|gue|dong|ya)\b|[^.\n]{{0,40}}\b(?:aman|keamanan|virus|port|firewall))"
+    rf"|\b(?:cek|periksa)\b[^.\n]{{0,10}}\bkeamanan\b[^.\n]{{0,20}}\b{_PC}\w*|\b(?:pc|laptop|komputer)(?:-?\s?(?:ku|nya))?\b(?:\s+(?:ini|aku|saya|gue))?\s+(?:\w+\s+)?(?:aman|kena virus|diretas|kena hack)\b"
     r"|(?:检查|体检|扫描)(?:一下)?(?:我的|这台)?(?:电脑|计算机)|(?:我的|这台)?电脑(?:的)?(?:安全吗|安不安全|有(?:没有)?病毒|被黑|安全检查|体检)|(?:我的|电脑).{0,4}(?:防火墙|开放端口|启动项)",
     re.IGNORECASE)
 # learning about it, or this PC's speed and space: other tools do that

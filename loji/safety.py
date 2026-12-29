@@ -736,3 +736,24 @@ def without_promises(text: str) -> str:
     text = own_words(text)
     return "".join(s for s in _SENTENCE.findall(text)
                    if not _REASSURING.search(s) or _NEGATED.search(re.sub(r"没(?:有)?问题", "", s))).strip()
+
+
+_CAN_WAIT = re.compile(
+    r"\bcan (?:\w+ )?wait\b|\b(?:not|isn['’]?t|aren['’]?t) (?:\w+ )?(?:urgent|serious|important|a big deal)\b|\b(?:do|fix|handle) (?:\w+ ){1,3}later\b"
+    r"|\b(?:bisa|boleh|dapat) (?:\w+ )?(?:ditunda|menunggu|nanti|belakangan)\b|\b(?:tidak|nggak|ngga|gak|ga) (?:\w+ )?(?:mendesak|penting|darurat|serius)\b"
+    r"|可以(?:先)?(?:等|放一放|以后|晚点|稍后)|不(?:着急|急|紧急|严重|重要)", re.IGNORECASE)
+
+
+def without_downplaying(text: str, report: str) -> str:
+    """Leaves out "the rest can wait" when the report has warnings: she said it about open admin rights."""
+    if not first_warning(report):
+        return text
+    return "".join(s for s in _SENTENCE.findall(text) if not _CAN_WAIT.search(s)).strip()
+
+
+_WHY = re.compile(r"\W*(?:(?:but|and|tapi|terus|lalu) )?(?:why|how come|kenapa|mengapa|knp)\b|^\W*(?:那)?为(?:什么|啥)", re.IGNORECASE)
+
+
+def asks_why(message: str) -> bool:
+    """"Why is it dangerous?" about the report above, which needs an answer and not the same report again."""
+    return len(message) <= 200 and bool(_WHY.match(message))
