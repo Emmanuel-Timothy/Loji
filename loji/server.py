@@ -27,14 +27,14 @@ from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
 from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
-from .persona import (ADVICE, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
+from .persona import (ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
-                      parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone,
+                      parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
-from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, has_report, own_words, render_reports,
-                     without_promises, worth_showing)
+from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
+                     without_promises, without_wrong_numbers, worth_showing)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -213,13 +213,19 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                            emotion="concerned", session_id=session_id, used_tools=True,
                            pending_action=PendingAction(run_id=request_id, summary=req["summary"]))
         text, emotion = parse_reply(result.output)
+        last_reply = next((m["content"] for m in reversed(store.recent_messages(session_id, 4)) if m["role"] == "assistant"), None)
+        if message is not None:
+            text = without_disclaimer(text)
         if message is not None and talks_like_an_assistant(message, text):
             text = without_stock_lines(text) or text
-        return say(session_id, honest(text, message), emotion, used_tools)
+        return say(session_id, honest(text, message, last_reply), emotion, used_tools)
 
-    def honest(text: str, message: str | None) -> str:
-        """A report in the model's own text is copied from an earlier one: nothing was checked."""
+    def honest(text: str, message: str | None, last_reply: str | None) -> str:
+        """A report in the model's own text is copied from an earlier one: nothing was checked.
+        `last_reply`: what she said before. If that had a report, port numbers must match it."""
         real = own_words(text)
+        if last_reply and has_report(last_reply) and real:
+            real = text = without_wrong_numbers(real, last_reply + (message or ""), ports_only=True) or first_warning(last_reply) or real
         if real == text.strip():
             return text
         language = reply_language(message or "", cfg.user_name)
@@ -422,7 +428,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         {"role": "system", "content": system_prompt(False, [])}, *history, {"role": "user", "content": message
                          + REPORT_REMINDER.format(user=cfg.user_name, report=report, language=language, advice=advice)}])
                     text, emotion = parse_reply(result.content)
-                    text = without_promises(text)
+                    text = without_wrong_numbers(without_promises(text), report + body.message)
                 except LLMError as e:
                     log.warning("The check is done, but the model could not comment on it: %s", e)
                 if level == DANGER:
@@ -433,7 +439,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             return say(body.session_id, f"{text}\n\n{report}" if text else report, emotion, used_tools=False)
 
         if not body.chat_only and last_reply and has_report(last_reply):
-            message += AFTER_REPORT.format(user=cfg.user_name)
+            message += AFTER_REPORT.format(user=cfg.user_name, language=language)
+        elif last_reply in SWITCHED_OFF.values():
+            message += AFTER_NO_CHECK.format(user=cfg.user_name, language=language)
 
         if use_tools:
             if facts and is_question(body.message) and not files:
@@ -496,9 +504,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
+        if playful and not files:
+            text = without_disclaimer(text)
         if playful and not files and talks_like_an_assistant(body.message, text):
             text = without_stock_lines(text) or text
-        text = honest(text, body.message)
+        text = honest(text, body.message, last_reply)
         store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id)

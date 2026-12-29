@@ -250,7 +250,12 @@ CHECKUP_ADVICE = ("Talk only about the FIRST warning in the report, because that
 # On the newest message when her last reply had a report: left alone, the model reordered it and waved a warning away.
 AFTER_REPORT = ("\n\n[Not from {user}: your last reply had a report from a program. If this message is about it, stick to that report. Its warnings "
                 "(⛔ and ⚠️) are in order of importance, so the first one gets fixed first. Lines with • are not urgent. Use only what it says, never "
-                "play a warning down or say not to worry about it, and if the report doesn't answer the question, say so. Don't mention this note.]")
+                "play a warning down or say it can wait, and if the report doesn't answer the question, say so. Copy names and numbers exactly. "
+                "Write in {language}. Don't mention this note.]")
+# The same when the switch was off: she then invented results ("let me check... looks clean").
+AFTER_NO_CHECK = ("\n\n[Not from {user}: the PC check did not run, because access to this PC is switched off in the control window. So you know nothing "
+                  "about this PC's security. If this message asks about it, say that nothing was checked and that {user} can switch it on there. "
+                  "Never make up a problem or a result. Write in {language}. Don't mention this note.]")
 
 # Wraps a message that came with files or pictures; `files` is attachments.render() output. Written in
 # the first person: with "{user} sent ..." the model talked about him instead of to him.
@@ -312,6 +317,14 @@ _ASKS_WHAT_SHE_IS_RE = re.compile(
 def asks_what_she_is(message: str) -> bool:
     """A sincere-looking question about being an AI. "I don't have feelings" is a fair answer to that one."""
     return bool(_ASKS_WHAT_SHE_IS_RE.search(message))
+
+
+_JUST_A_PROGRAM_RE = re.compile(r"\bI(?:['’]m| am) (?:just|only) an? (?:\w+ )?(?:program|AI|assistant|language model)\b[,;]? but (\w)", re.IGNORECASE)
+
+
+def without_disclaimer(text: str) -> str:
+    """"I'm just a program, but I'm doing great!" -> "I'm doing great!" """
+    return _JUST_A_PROGRAM_RE.sub(lambda m: m[1].upper(), text)
 
 
 def without_stock_lines(text: str) -> str:
