@@ -678,6 +678,10 @@ def worth_showing(r: Report, message: str) -> bool:
     return r.kind != "picture" or r.level > NOTE or bool(_ASKS_FAKE.search(message))
 
 
+def has_report(text: str) -> bool:
+    return bool(_REPORT.search(text))
+
+
 def own_words(text: str) -> str:
     """The model's text up to a report it made up. Real reports are added by the core afterwards."""
     return _REPORT.split(text)[0].strip()

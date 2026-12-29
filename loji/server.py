@@ -27,13 +27,13 @@ from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
 from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
-from .persona import (ADVICE, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
+from .persona import (ADVICE, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
-from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, own_words, render_reports,
+from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, has_report, own_words, render_reports,
                      without_promises, worth_showing)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
@@ -425,9 +425,15 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                     text = without_promises(text)
                 except LLMError as e:
                     log.warning("The check is done, but the model could not comment on it: %s", e)
-                emotion = "concerned" if level == DANGER else emotion
+                if level == DANGER:
+                    emotion = "concerned"
+                elif not level and emotion in ("concerned", "scared", "nervous"):
+                    emotion = "neutral"       # nothing was found
             store_user_message(learn=False)      # it quotes someone else's message or link
             return say(body.session_id, f"{text}\n\n{report}" if text else report, emotion, used_tools=False)
+
+        if not body.chat_only and last_reply and has_report(last_reply):
+            message += AFTER_REPORT.format(user=cfg.user_name)
 
         if use_tools:
             if facts and is_question(body.message) and not files:
@@ -490,6 +496,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
+        if playful and not files and talks_like_an_assistant(body.message, text):
+            text = without_stock_lines(text) or text
         text = honest(text, body.message)
         store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)

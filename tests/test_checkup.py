@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, render_checkup
+from loji.checkup import DANGER, PROBES, SUSPICIOUS, asks_for_checkup, gather, judge, let_in, render_checkup
 from tests.test_safety import Model, client, no_hermes
 
 DAY = dt.date(2026, 12, 27)
@@ -26,6 +26,7 @@ def healthy(**changes):
         "updates": {"last": "2026-12-10", "waiting": []},
         "startup": {"items": [item()]},
         "ports": {"ports": [{"port": 445, "program": "System", "network": True}, {"port": 11434, "program": "ollama.exe", "network": False}]},
+        "rules": {"rules": []},
         "hosts": {"entries": [("127.0.0.1", "localhost")]},
     }
     for path, value in changes.items():
@@ -35,6 +36,37 @@ def healthy(**changes):
         else:
             facts[part] = value
     return facts
+
+
+def rule(name, ports, allow=True, program="", source="*"):
+    return {"name": name, "ports": ports, "allow": allow, "program": program, "from": source}
+
+
+MYSQL = {"port": 3306, "program": "mysqld.exe", "path": r"C:\MySQL\mysqld.exe", "network": True}
+
+
+def test_firewall_rules():
+    assert let_in(MYSQL, None) is None and let_in(MYSQL, []) == ""
+    assert let_in(MYSQL, [rule("r", "3000-4000,80")]) == "r" and let_in(MYSQL, [rule("r", "80")]) == ""
+    assert let_in(MYSQL, [rule("r", "*", program=r"c:\mysql\MYSQLD.exe")]) == "r" and let_in(MYSQL, [rule("r", "", program=r"C:\x.exe")]) == ""
+    assert let_in(MYSQL, [rule("r", "3306"), rule("no", "3306", allow=False)]) == ""
+    assert not warnings(healthy(ports__ports=[MYSQL]))       # the firewall blocks it
+
+
+def test_small_things_are_not_warnings():
+    facts = healthy(updates__drivers=["Brother - Ports - 2.0"])
+    assert not warnings(facts) and any("No hurry: 1 driver" in f.text for f in judge(facts, DAY)[0])
+
+
+def test_most_important_first():
+    found = warnings(healthy(ports__ports=[MYSQL], rules__rules=[rule("Port 3306", "3306")], windows__uac_prompt=0, updates__waiting=["KB1"],
+                             hosts__entries=[("203.0.113.9", "a.example")]))
+    assert ["MySQL" in found[0].text, "admin rights" in found[1].text, "waiting" in found[2].text, "hosts" in found[3].text] == [True] * 4
+
+
+def test_uninstalled_antivirus_does_not_count():
+    facts = healthy(defender__realtime=False, antivirus={"products": [{"name": "McAfee", "on": True, "gone": True}]})
+    assert "isn't watching" in warnings(facts)[0].text
 
 
 def warnings(facts):
@@ -57,8 +89,11 @@ def test_healthy_pc():
     ({"startup__items": [item(command="powershell -w hidden -enc " + "QUJD" * 9)]}, "hidden or downloaded", DANGER),
     ({"startup__items": [item(signature="NotSigned", program=r"C:\Users\T\AppData\Local\Temp\a.exe")]}, "odd folder", DANGER),
     ({"startup__items": [item(command=r"wscript C:\a.vbs")]}, "runs a script", SUSPICIOUS),
-    ({"ports__ports": [{"port": 11434, "program": "ollama.exe", "network": True}]}, "Ollama", SUSPICIOUS),
-    ({"hosts__entries": [("203.0.113.9", "www.klikbca.com")]}, "www[.]klikbca[.]com", SUSPICIOUS),
+    ({"ports__ports": [{"port": 11434, "program": "ollama.exe", "network": True}], "rules": None}, "couldn't tell", SUSPICIOUS),
+    ({"ports__ports": [MYSQL, {**MYSQL, "port": 33060}], "rules__rules": [rule("Port 3306", "3306"), rule("Port 33060", "33060")]},
+     '3306 and 33060). If only this PC uses it, turn off the firewall rules "Port 3306" and "Port 33060"', SUSPICIOUS),
+    ({"hosts__entries": [("203.0.113.9", "www.klikbca.com")]}, "www[.]klikbca[.]com", DANGER),
+    ({"hosts__entries": [("203.0.113.9", "a.example"), ("203.0.113.9", "b.example")]}, "2 site names, such as a[.]example", SUSPICIOUS),
 ])
 def test_problems(change, words, level):
     found = warnings(healthy(**change))
@@ -82,7 +117,7 @@ def test_scripts_only_read():
     assert verbs <= {"Get", "Test", "Where", "ForEach", "Select", "Sort", "Split", "New"}
     for _, script in PROBES.values():
         assert '"' not in script and not re.search(r"\.(?:Download|Install|Delete|Remove|Save)\w*\(", script)
-        assert set(re.findall(r"New-Object -ComObject (\S+?)[\s)]", script)) <= {"Shell.Application", "Microsoft.Update.Session", "WScript.Shell"}
+        assert set(re.findall(r"New-Object -ComObject (\S+?)[\s)]", script)) <= {"Shell.Application", "Microsoft.Update.Session", "WScript.Shell", "HNetCfg.FwPolicy2"}
 
 
 @pytest.mark.parametrize("text,asked", [
@@ -98,9 +133,12 @@ def test_asks_for_checkup(text, asked):
 
 def test_chat(tmp_path, monkeypatch):
     monkeypatch.setattr("loji.server.run_checkup", lambda: judge(healthy(defender__realtime=False), DAY))
-    with client(tmp_path, Model("[emotion: happy]\nYour PC is safe. Turn Defender back on."), no_hermes) as c:
+    model = Model("[emotion: happy]\nYour PC is safe. Turn Defender back on.")
+    with client(tmp_path, model, no_hermes) as c:
         r = c.post("/chat", json={"message": "check my pc"}).json()
         assert r["reply"].startswith("Turn Defender back on.\n\n🔎 PC checkup: Needs your attention (1)") and r["emotion"] == "concerned"
+        c.post("/chat", json={"message": "what should I fix first?", "use_tools": False})
+        assert "in order of importance" in model.sent[-1]["messages"][-1]["content"]
         r = c.post("/chat", json={"message": "check my pc", "use_tools": False}).json()
         assert "switched off" in r["reply"] and "🔎" not in r["reply"]
 
@@ -111,5 +149,5 @@ def test_real_windows():
     for name, value in facts.items():
         print(name, value)
     print(render_checkup(*judge(facts)))
-    for name in ("firewall", "windows", "startup", "ports", "hosts", "updates"):
+    for name in ("firewall", "rules", "windows", "startup", "ports", "hosts", "updates"):
         assert facts[name] is not None, name

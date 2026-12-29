@@ -15,7 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .safety import DANGER, MARK, NOTE, SUSPICIOUS, Finding, _show
+from .safety import BRANDS, DANGER, MARK, NOTE, SUSPICIOUS, Finding, _owns, _show, registered
 
 # Single quotes only: these go through the command line. Every script prints one JSON object.
 PROBES: dict[str, tuple[int, str]] = {
@@ -26,9 +26,18 @@ $s = Get-MpComputerStatus
    full_scan_age = [int64]$s.FullScanAge }"""),
     "antivirus": (40, r"""
 @{ products = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct |
-   ForEach-Object { @{ name = [string]$_.displayName; on = (($_.productState -band 0x1000) -ne 0) } }) }"""),
+   ForEach-Object {
+     $p = [Environment]::ExpandEnvironmentVariables([string]$_.pathToSignedReportingExe).Trim([char]34)
+     @{ name = [string]$_.displayName; on = (($_.productState -band 0x1000) -ne 0);
+        gone = [bool]($p -match '^[A-Za-z]:' -and -not (Test-Path -LiteralPath $p)) } }) }"""),
     "firewall": (40, r"""
 @{ profiles = @(Get-NetFirewallProfile | ForEach-Object { @{ name = [string]$_.Name; on = ([string]$_.Enabled -eq 'True') } }) }"""),
+    # Inbound rules that are switched on, for TCP or any protocol. Rules of a single Windows service or store app are left out.
+    "rules": (60, r"""
+@{ rules = @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object { $_.Enabled -and $_.Direction -eq 1 -and
+     ($_.Protocol -eq 6 -or $_.Protocol -eq 256) -and -not $_.serviceName -and -not $_.LocalAppPackageId } | ForEach-Object {
+   @{ name = [string]$_.Name; allow = ($_.Action -eq 1); ports = [string]$_.LocalPorts; from = [string]$_.RemoteAddresses;
+      program = [Environment]::ExpandEnvironmentVariables([string]$_.ApplicationName) } }) }"""),
     "windows": (40, r"""
 function V($path, $name) { (Get-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue).$name }
 $nt = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -51,8 +60,12 @@ if ($n -gt 0) {
     $_.Title -notmatch 'KB2267602|KB4052623|KB890830|KB5007651' } | Sort-Object Date -Descending | Select-Object -First 1 }
 $q.Online = $false
 $waiting = $null
-try { $waiting = @($q.Search('IsInstalled=0 and IsHidden=0').Updates | ForEach-Object { [string]$_.Title }) } catch { }
-@{ last = $(if ($last) { $last.Date.ToString('yyyy-MM-dd') } else { $null }); waiting = $waiting }"""),
+$drivers = @()
+try {
+  $all = @($q.Search('IsInstalled=0 and IsHidden=0').Updates | ForEach-Object { $_ })
+  $waiting = @($all | Where-Object { $_.Type -ne 2 } | ForEach-Object { [string]$_.Title })
+  $drivers = @($all | Where-Object { $_.Type -eq 2 } | ForEach-Object { [string]$_.Title }) } catch { }
+@{ drivers = $drivers; last = $(if ($last) { $last.Date.ToString('yyyy-MM-dd') } else { $null }); waiting = $waiting }"""),
     "startup": (90, r"""
 function Off($name, $keys) { foreach ($k in $keys) {
     $b = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).$name
@@ -119,13 +132,16 @@ def open_ports() -> dict | None:
     for c in connections:
         if c.status != psutil.CONN_LISTEN:
             continue
+        program = path = ""
         try:
-            program = psutil.Process(c.pid).name() if c.pid else ""
-        except psutil.Error:
-            program = ""
-        out[(c.laddr.port, program)] = out.get((c.laddr.port, program), False) or not ipaddress.ip_address(
-            c.laddr.ip.split("%")[0]).is_loopback
-    return {"ports": [{"port": p, "program": n, "network": net} for (p, n), net in sorted(out.items())]}
+            process = psutil.Process(c.pid) if c.pid else None
+            program = process.name() if process else ""
+            path = process.exe() if process else ""
+        except (psutil.Error, OSError):
+            pass
+        key = (c.laddr.port, program, path)
+        out[key] = out.get(key, False) or not ipaddress.ip_address(c.laddr.ip.split("%")[0]).is_loopback
+    return {"ports": [{"port": p, "program": n, "path": x, "network": net} for (p, n, x), net in sorted(out.items())]}
 
 
 def hosts_file() -> dict | None:
@@ -154,7 +170,7 @@ def gather() -> dict[str, dict | None]:
 RISKY_PORTS = {21: "FTP file sharing", 22: "SSH remote login", 23: "Telnet", 3389: "Remote Desktop", 5800: "VNC remote control",
                5900: "VNC remote control", 5985: "Windows remote management", 5986: "Windows remote management",
                11434: "Ollama, Loji's model", 8765: "Loji's core", 8642: "Hermes, Loji's tools",
-               3306: "a MySQL database", 5432: "a Postgres database", 6379: "a Redis database", 27017: "a MongoDB database"}
+               3306: "a MySQL database", 33060: "a MySQL database", 5432: "a Postgres database", 6379: "a Redis database", 27017: "a MongoDB database"}
 WINDOWS_PORTS = {135, 137, 138, 139, 445, 2869, 5040, 5357, 7680}
 WINDOWS_PROGRAMS = {"", "system", "svchost.exe", "lsass.exe", "wininit.exe", "services.exe", "spoolsv.exe", "system idle process"}
 _TEMP = re.compile(r"\\(?:temp|tmp|downloads|public|\$recycle\.bin)\\|\\windows\\(?:tasks|debug)\\", re.IGNORECASE)
@@ -163,8 +179,30 @@ _HIDDEN = re.compile(r"-e(?:nc\w*|c)?\s+[A-Za-z0-9+/=]{20,}|-w\w*\s+(?:hidden|1)
 _SCRIPTS = re.compile(r"\.(?:vbs|vbe|js|jse|wsf|hta|ps1|scr)(?:\"|\s|$)", re.IGNORECASE)
 
 
+def _rule_fits(rule: dict, port: dict) -> bool:
+    if rule["program"] and rule["program"].lower() not in ("system", port.get("path", "").lower()):
+        return False
+    if rule["program"].lower() == "system" and port["program"].lower() != "system":
+        return False
+    for part in (rule["ports"] or "*").split(","):
+        low, _, high = part.strip().partition("-")
+        if low == "*" or low.isdigit() and int(low) <= port["port"] <= int(high if high.isdigit() else low):
+            return True
+    return False
+
+
+def let_in(port: dict, rules: list[dict] | None) -> str | None:
+    """Name of the firewall rule that lets other devices reach this port, "" when there is none, None when unknown."""
+    if rules is None:
+        return None
+    fits = [r for r in rules if _rule_fits(r, port)]
+    if any(not r["allow"] and r["from"] in ("", "*") for r in fits):     # blocking wins
+        return ""
+    return next((r["name"] or "without a name" for r in fits if r["allow"] and not r["from"].startswith("127.")), "")
+
+
 def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple[list[Finding], list[str]]:
-    """(findings, what could not be checked)"""
+    """(findings, what could not be checked). The warnings come out most important first."""
     today = today or _dt.date.today()
     found: list[Finding] = []
     unknown: list[str] = []
@@ -174,7 +212,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
 
     # antivirus: Defender steps aside when another one is installed
     d, av = facts.get("defender"), facts.get("antivirus")
-    others = [p for p in (av or {}).get("products") or [] if "defender" not in p["name"].lower()]
+    others = [p for p in (av or {}).get("products") or [] if "defender" not in p["name"].lower() and not p.get("gone")]
     active = [_show(p["name"], 40) for p in others if p["on"]]
     if d and d["realtime"]:
         add(NOTE, "Microsoft Defender is on and watching.")
@@ -188,7 +226,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
     elif active:
         add(NOTE, f"{', '.join(active)} is your active antivirus.")
     elif d:
-        add(DANGER, "Your antivirus isn't watching: Defender's real-time protection is off.")
+        add(DANGER, "Your antivirus isn't watching: Defender's real-time protection is off. Turn it on in Windows Security.")
     else:
         unknown.append("antivirus")
 
@@ -202,6 +240,46 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
     else:
         unknown.append("firewall")
 
+    p = facts.get("ports")
+    if p:
+        rules = (facts.get("rules") or {}).get("rules")
+        blocked: dict[str, list[int]] = {}
+        unclear: dict[str, list[int]] = {}
+        opened: dict[str, list[int]] = {}
+        risky: dict[tuple[str, str | None], list[int]] = {}
+        for x in p["ports"]:
+            if not x["network"] or x["port"] not in RISKY_PORTS and (
+                    x["port"] in WINDOWS_PORTS or x["program"].lower() in WINDOWS_PROGRAMS):
+                continue
+            rule = let_in(x, rules)
+            if x["port"] in RISKY_PORTS and rule != "":
+                risky.setdefault((RISKY_PORTS[x["port"]], rule), []).append(x["port"])
+            else:
+                (unclear if rule is None else opened if rule else blocked).setdefault(_show(x["program"], 30), []).append(x["port"])
+        merged: dict[str, tuple[list[int], list[str]]] = {}
+        for (what, rule), numbers in risky.items():
+            entry = merged.setdefault(what, ([], []))
+            entry[0].extend(numbers)
+            entry[1].extend([_show(rule, 40)] if rule else [])
+        for what, (numbers, names) in merged.items():
+            where = f"port{'s' if len(numbers) > 1 else ''} {' and '.join(map(str, numbers))}"
+            if names:
+                quoted = " and ".join(f'"{n}"' for n in dict.fromkeys(names))
+                add(SUSPICIOUS, f"Other devices on your network can reach {what} ({where}). If only this PC uses it, turn off the firewall "
+                                f"rule{'s' if len(set(names)) > 1 else ''} {quoted}.")
+            else:
+                add(SUSPICIOUS, f"{what[0].upper() + what[1:]} listens to your network ({where}). I couldn't tell if the firewall blocks it.")
+        for programs, meaning in ((opened, "Other devices on your network can also reach"), (blocked, "Listening, but blocked by the firewall"),
+                                  (unclear, "Also listening to your network")):
+            if programs:
+                shown = "; ".join(f"{n or 'unknown'} ({', '.join(map(str, ports[:3]))}{' and more' if len(ports) > 3 else ''})"
+                                  for n, ports in list(programs.items())[:8])
+                add(NOTE, f"{meaning}: {shown}{' and more' if len(programs) > 8 else ''}.")
+        if not (risky or opened or blocked or unclear):
+            add(NOTE, "Only Windows itself listens to your network.")
+    else:
+        unknown.append("open ports")
+
     w = facts.get("windows")
     if w:
         if 0 < w["build"] < 22000:
@@ -211,7 +289,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
         if w["uac"] == 0:
             add(DANGER, "User Account Control is off, so any program gets full rights without asking.")
         elif w["uac_prompt"] == 0:
-            add(SUSPICIOUS, 'Windows gives programs admin rights without asking ("never notify").')
+            add(SUSPICIOUS, 'Windows gives programs admin rights without asking. Search Windows for "User Account Control" and move the slider up.')
         if w["rdp_off"] == 0:
             add(SUSPICIOUS, "Remote Desktop is on. Turn it off if you don't use it.")
         if w["smb1"] == 1:
@@ -240,8 +318,11 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
         if waiting:
             add(SUSPICIOUS, f"{len(waiting)} update{'s are' if len(waiting) > 1 else ' is'} waiting: {'; '.join(_show(t, 70) for t in waiting[:3])}"
                             + ("; and more." if len(waiting) > 3 else "."))
-        else:
+        elif not u.get("drivers"):
             add(NOTE, "Windows knows of no waiting updates.")
+        drivers = [u["drivers"]] if isinstance(u.get("drivers"), str) else u.get("drivers") or []
+        if drivers:
+            add(NOTE, f"No hurry: {len(drivers)} driver update{'s' if len(drivers) > 1 else ''} waiting ({_show(drivers[0], 60)}{' and more' if len(drivers) > 1 else ''}).")
     else:
         unknown.append("waiting updates")
 
@@ -267,22 +348,6 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
     else:
         unknown.append("startup programs")
 
-    p = facts.get("ports")
-    if p:
-        listening = [x for x in p["ports"] if x["network"]]
-        for x in listening:
-            if x["port"] in RISKY_PORTS:
-                add(SUSPICIOUS, f"Port {x['port']} ({RISKY_PORTS[x['port']]}) listens to your network, not only to this PC.")
-        rest = [x for x in listening if x["port"] not in RISKY_PORTS and x["port"] not in WINDOWS_PORTS
-                and x["program"].lower() not in WINDOWS_PROGRAMS]
-        if rest:
-            shown = ", ".join(f"{_show(x['program'], 30)} ({x['port']})" for x in rest[:8])
-            add(NOTE, f"Also listening to your network: {shown}{' and more' if len(rest) > 8 else ''}. The firewall may still block them.")
-        elif not any(x["port"] in RISKY_PORTS for x in listening):
-            add(NOTE, "Only Windows itself listens to your network.")
-    else:
-        unknown.append("open ports")
-
     h = facts.get("hosts")
     if h is None:
         unknown.append("hosts file")
@@ -290,8 +355,11 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
         moved = [(ip, name) for ip, name in h["entries"] if not re.match(r"127\.|0\.0\.0\.0$|::1?$|f[ef]", ip, re.IGNORECASE)
                  and not name.lower().endswith((".docker.internal", ".local", ".test", ".lan"))]
         if moved:
-            add(SUSPICIOUS, f"The hosts file sends {_show(moved[0][1], 60).replace('.', '[.]')} to {moved[0][0].replace('.', '[.]')}"
-                            + (f", and {len(moved) - 1} more" if len(moved) > 1 else "") + ". If you didn't set that, it's a warning sign.")
+            known = [x for x in moved if any(_owns(brand, registered(x[1].lower())) for brand in BRANDS)]
+            ip, name = (known or moved)[0]
+            count = f"{len(moved)} site names, such as {_show(name, 60).replace('.', '[.]')}," if len(moved) > 1 else _show(name, 60).replace(".", "[.]")
+            add(DANGER if known else SUSPICIOUS, f"The hosts file sends {count} to {ip.replace('.', '[.]')}. "
+                "Some programs and blocklists do that on purpose. If you don't know where it comes from, it's a warning sign.")
     return found, unknown
 
 
