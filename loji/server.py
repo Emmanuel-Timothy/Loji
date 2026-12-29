@@ -33,8 +33,8 @@ from .persona import (ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_US
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
-from .safety import (DANGER, Report, asks_if_safe, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
-                     without_promises, without_wrong_numbers, worth_showing)
+from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
+                     without_downplaying, without_promises, without_wrong_numbers, worth_showing)
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -225,7 +225,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         `last_reply`: what she said before. If that had a report, port numbers must match it."""
         real = own_words(text)
         if last_reply and has_report(last_reply) and real:
-            real = text = without_wrong_numbers(real, last_reply + (message or ""), ports_only=True) or first_warning(last_reply) or real
+            kept = without_wrong_numbers(real, last_reply + (message or ""), ports_only=True)
+            real = text = without_downplaying(kept, last_reply) or first_warning(last_reply) or real
         if real == text.strip():
             return text
         language = reply_language(message or "", cfg.user_name)
@@ -312,6 +313,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             own = check_message(body.message) if not files or find_links(body.message) else None
             if own:
                 reports.append(own)
+            elif not files and asks_why(body.message) and past and has_report(past[-1]["content"]):
+                return None       # the report is right above
             elif not files:       # "is it safe?" about what he sent just before
                 for m in reversed([m for m in past if m["role"] == "user"][-3:]):
                     reports = [Report.from_dict(r) for r in store.file_checks(m["id"])]
@@ -428,7 +431,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         {"role": "system", "content": system_prompt(False, [])}, *history, {"role": "user", "content": message
                          + REPORT_REMINDER.format(user=cfg.user_name, report=report, language=language, advice=advice)}])
                     text, emotion = parse_reply(result.content)
-                    text = without_wrong_numbers(without_promises(text), report + body.message)
+                    text = without_downplaying(without_wrong_numbers(without_promises(text), report + body.message), report)
                 except LLMError as e:
                     log.warning("The check is done, but the model could not comment on it: %s", e)
                 if level == DANGER:

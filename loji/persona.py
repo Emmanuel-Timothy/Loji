@@ -161,7 +161,8 @@ _LANGUAGE_WORDS = {
                    "tell show find make play new".split()),
     "Indonesian": set("yang dan atau di ke dari ini itu aku saya kamu mu apa bagaimana gimana siapa kapan mana kenapa bisa "
                       "tolong buka tutup tulis ketik pakai untuk dengan tidak nggak gak ada halo makasih terima kasih "
-                      "berapa hitung cari cariin buat putar baru dong ya sudah lagi".split()),
+                      "berapa hitung cari cariin buat putar baru dong ya sudah lagi "
+                      "ku cek periksa aman keamanan komputer komputerku laptopku pcku".split()),
 }
 
 

@@ -253,3 +253,20 @@ def test_nothing_on_discord(tmp_path, monkeypatch):
             for text in ("is this safe? http://paypa1.com", "check my pc"):
                 assert "🔎" not in c.post("/chat", json={"message": text, **extra}).json()["reply"]
         assert "Security checks (run by" not in json.dumps(model.sent)
+
+
+def test_the_rest_can_not_wait():
+    warned, fine = "🔎 PC checkup: x\n⚠️ one\n⚠️ two", "🔎 PC checkup: x\n• one"
+    for s in ("The rest can wait.", "Yang lain bisa ditunda, tapi hati-hati.", "其他的可以等。", "The others aren't urgent."):
+        assert safety.without_downplaying("Fix one first. " + s, warned) == "Fix one first."
+        assert s in safety.without_downplaying(s, fine)
+    assert safety.without_downplaying("This can't wait. Jangan ditunda.", warned) == "This can't wait. Jangan ditunda."
+
+
+def test_why_is_answered_without_the_same_report_again(tmp_path):
+    with client(tmp_path, Model("[emotion: concerned]\nNama BCA dipakai, tapi bukan situsnya. Itu bisa ditunda.")) as c:
+        ask = lambda m: c.post("/chat", json={"message": m}).json()["reply"]
+        assert "🔎" in ask("Apakah link ini aman? https://bca-verifikasi.top/masuk")
+        assert ask("Kenapa itu berbahaya?") == "Nama BCA dipakai, tapi bukan situsnya."
+        assert "🔎" in ask("kenapa link ini berbahaya? http://paypa1.com")
+        assert "🔎" in ask("is it safe?")
