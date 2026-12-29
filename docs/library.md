@@ -38,6 +38,7 @@ Every private message is compared with the documents, and only passages that fit
 4. The best ones go to her main model with your message. The chat history keeps only your own words.
 
 See what she would find, with scores: `python -m loji.library search "how does phishing work"`.
+Check it with sample documents and the real models: `python -m evals.library_test` (`--talk` for her replies).
 Too many wrong passages: raise `min_similarity` in `config.yaml` (`library:`). Too few: lower it.
 
 The database is only an index. To remove it, stop Loji and delete `data/postgres`; your documents stay.
