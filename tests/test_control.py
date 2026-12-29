@@ -31,7 +31,8 @@ def parts(tmp_path, monkeypatch):
                   host="127.0.0.1", port=free_port())
     monkeypatch.setitem(P.MODULES, "avatar", "loji_test_fake_avatar")
     monkeypatch.setitem(P.MODULES, "telegram", "loji_test_fake_telegram")
-    env = {k: v for k, v in P.BASE_ENV.items() if not k.startswith(("TELEGRAM", "HERMES"))}
+    monkeypatch.setitem(P.MODULES, "discord", "loji_test_fake_discord")
+    env = {k: v for k, v in P.BASE_ENV.items() if not k.startswith(("TELEGRAM", "DISCORD", "HERMES"))}
     p = P.Parts(cfg, root=tmp_path, env=env)
     yield p
     for proc in list(p.procs.values()):
@@ -124,6 +125,9 @@ def test_everything_off_and_setup_hints(parts, tmp_path):
     assert st["telegram"].state == P.SETUP and "TELEGRAM_BOT_TOKEN" in st["telegram"].detail
     (tmp_path / ".env").write_text("TELEGRAM_BOT_TOKEN=x\nTELEGRAM_ALLOWED_USER_ID=1\n")
     assert parts.snapshot()["telegram"].state == P.OFF  # noticed without a restart
+    assert st["discord"].state == P.SETUP and "DISCORD_OWNER_IDS" in st["discord"].detail
+    (tmp_path / ".env").write_text("DISCORD_BOT_TOKEN=x\nDISCORD_OWNER_IDS=1,2\n")
+    assert parts.snapshot()["discord"].state == P.OFF
 
 
 def test_part_started_elsewhere_is_seen_and_not_started_twice(parts):
@@ -235,7 +239,7 @@ def test_start_all_order_and_optional_parts(parts, monkeypatch):
     calls = []
     monkeypatch.setattr(parts, "start", calls.append)
     monkeypatch.setattr(parts, "wait_up", lambda k: True)
-    monkeypatch.setattr(parts, "missing_setup", lambda k: "no" if k == "telegram" else "")
+    monkeypatch.setattr(parts, "missing_setup", lambda k: "no" if k in ("telegram", "discord") else "")
     parts.start_all()
     assert calls == ["ollama", "hermes", "core", "avatar"]
     calls.clear()

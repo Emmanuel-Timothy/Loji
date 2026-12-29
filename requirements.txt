@@ -10,6 +10,7 @@ pillow>=10.1
 pypdfium2>=4.30
 openpyxl>=3.1
 numpy>=1.26
+discord.py>=2.7,<3
 sherpa-onnx>=2.0.4
 soundfile>=0.13
 sounddevice>=0.5

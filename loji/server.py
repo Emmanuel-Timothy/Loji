@@ -25,10 +25,11 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .llm import LLMError, OllamaClient, VisionMissing
-from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, EMOTIONS, LESSON_REMINDER, NO_MESSAGE, NOT_HERSELF,
-                      PLAYFUL, SPOKEN_REMINDER, TONE_REMINDER, TOOLS_REMINDER, asks_what_she_is, attachments_reminder,
-                      build_system_prompt, parse_reply, reply_language, says_nothing, talks_like_an_assistant, tone,
-                      without_stock_lines)
+from .persona import (APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, EMOTIONS, LESSON_REMINDER,
+                      NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, SPOKEN_REMINDER, TONE_REMINDER,
+                      TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
+                      parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone,
+                      without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
 from .switches import read_tools_switch
 from .voice.engine import VoiceEngine
@@ -47,6 +48,9 @@ def is_question(message: str) -> bool:
                           r"cara|mana|berapa)\b", message, re.IGNORECASE))
 
 
+PUBLIC = "public:"  # the core puts this before the session id of every public chat, so none is ever private
+
+
 class FileIn(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     data: str = Field(max_length=MAX_BYTES * 4 // 3 + 200_000)   # base64; the exact limit gives a nicer error
@@ -58,11 +62,20 @@ class ChatIn(BaseModel):
     session_id: str = Field(default="default", min_length=1, max_length=100)
     use_tools: bool | None = None   # None = the switch, else config agent.enabled
     spoken: bool = False            # the client will send the reply as a voice message
+    chat_only: bool = False         # no tools at all, whatever the switch says (Discord)
+    public: bool = False            # other people read the reply: chat only, and no facts or private history
+    guest: str | None = Field(default=None, min_length=1, max_length=100)   # who is speaking, if not the user
 
     @model_validator(mode="after")
     def something_to_answer(self):
         if not self.message and not self.attachments:
             raise ValueError("message is empty")
+        if self.guest and not self.public:
+            raise ValueError("guest needs public")
+        if self.guest and self.attachments:
+            raise ValueError("guests can't send files")
+        if self.session_id.startswith(PUBLIC):
+            raise ValueError(f"session_id can't start with {PUBLIC}")
         return self
 
 
@@ -239,24 +252,66 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 "hermes": (h.ping() if h else None), "voice": all_installed(cfg.voice_dir),
                 "emotions": list(EMOTIONS)}
 
+    async def read_files(body: ChatIn) -> list:
+        if not body.attachments:
+            return []
+        try:
+            return await run_in_threadpool(read_all, [(f.name, f.data) for f in body.attachments],
+                                           body.message, app.state.llm.look, cfg.vision_max_scans)
+        except AttachmentError as e:
+            raise HTTPException(422, str(e))
+        except VisionMissing as e:
+            raise HTTPException(503, str(e))
+        except LLMError as e:
+            raise HTTPException(502, str(e))
+
+    async def public_chat(body: ChatIn) -> ChatOut:
+        """A chat other people read. No facts, no tools, and its history never mixes with a private one."""
+        store: Store = app.state.store
+        session_id = PUBLIC + body.session_id
+        speaker = guest_name(body.guest) if body.guest else cfg.user_name
+        label = f"guest {speaker}" if body.guest else speaker
+        files = await read_files(body)
+        said = said_by(label, body.message)
+        message, budget = said, cfg.attachment_tokens
+        if files:
+            message, used = with_files(said if body.message else f"[{label}]: {NO_MESSAGE}",
+                                       [vars(f) for f in files], body.message, budget)
+            message += attachments_reminder(body.message, speaker)
+            budget = max(0, budget - used)
+        language = reply_language(body.message, speaker)
+        if body.spoken and all_installed(cfg.voice_dir):
+            message += SPOKEN_REMINDER.format(user=speaker, language=language)
+        message += PUBLIC_REMINDER.format(
+            who=f"{speaker}, a guest, not {cfg.user_name}" if body.guest else cfg.user_name, language=language,
+            tone=tone([body.message], cfg.persona_name, speaker, cfg.user_name))
+        system = (build_system_prompt(cfg.persona_name, cfg.user_name, voice=all_installed(cfg.voice_dir))
+                  + CHAT_ONLY_PROMPT.format(user=cfg.user_name) + PUBLIC_PROMPT.format(user=cfg.user_name))
+        try:
+            result = await run_in_threadpool(app.state.llm.chat, [
+                {"role": "system", "content": system}, *history_for_model(session_id, body.message, budget),
+                {"role": "user", "content": message}])
+        except LLMError as e:
+            raise HTTPException(502, str(e))
+        text, emotion = parse_reply(result.content)
+        text = without_name_label(text, cfg.persona_name)
+        if talks_like_an_assistant(body.message, text):
+            text = without_stock_lines(text) or text
+        mid = store.add_message(session_id, "user", said)
+        if files:
+            store.add_attachments(mid, files)
+        return say(session_id, text, emotion, used_tools=False)
+
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
+        if body.public:
+            return await public_chat(body)
         store: Store = app.state.store
-        use_tools = tools_on(body.use_tools)
+        use_tools = tools_on(body.use_tools) and not body.chat_only
         if store.list_pending(body.session_id):
             raise HTTPException(409, "An action is waiting for approval: POST /chat/confirm first "
                                      "(GET /pending lists it).")
-        files = []
-        if body.attachments:
-            try:
-                files = await run_in_threadpool(read_all, [(f.name, f.data) for f in body.attachments],
-                                                body.message, app.state.llm.look, cfg.vision_max_scans)
-            except AttachmentError as e:
-                raise HTTPException(422, str(e))
-            except VisionMissing as e:
-                raise HTTPException(503, str(e))
-            except LLMError as e:
-                raise HTTPException(502, str(e))
+        files = await read_files(body)
         message, budget = body.message, cfg.attachment_tokens
         if files:
             message, used = with_files(message, [vars(f) for f in files], body.message, budget)
@@ -331,7 +386,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
 
         if how != PLAYFUL:
             message += TONE_REMINDER.format(user=cfg.user_name, tone=how, language=reply_language(body.message, cfg.user_name))
-        messages = [{"role": "system", "content": system_prompt()}, *history,
+        system = system_prompt() + (CHAT_ONLY_PROMPT.format(user=cfg.user_name) if body.chat_only else "")
+        messages = [{"role": "system", "content": system}, *history,
                     {"role": "user", "content": message}]
         try:
             result = await run_in_threadpool(app.state.llm.chat, messages)
