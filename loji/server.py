@@ -28,7 +28,7 @@ from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .library import Library, LibraryError, Passage, asks_library, worth_searching
 from .llm import LLMError, LLMReply, OllamaClient, VisionMissing
 from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
-from .persona import (ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
+from .persona import (ABOUT_OWNER, ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       CANT_LOOK_UP, LIBRARY_NOTHING, LIBRARY_NOTHING_WEB, LIBRARY_OFF, LIBRARY_PROMPT, LIBRARY_REMINDER, LOOK_UP,
                       NOT_LOOKED_UP, NOT_WRITTEN, WEB_REMINDER, WEB_RESULTS, WEB_WHAT, only_announced,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
@@ -76,6 +76,9 @@ NOT_CHECKED = {"English": "I haven't checked anything just now. Send me the link
 SWITCHED_OFF = {"English": "My access to this PC is switched off, so I didn't look. You can turn it on in the control window.",
                 "Indonesian": "Aksesku ke PC ini sedang dimatikan, jadi aku tidak mengeceknya. Kamu bisa menyalakannya di jendela kontrol.",
                 "Chinese": "我对这台电脑的访问已关闭，所以没有检查。你可以在控制窗口里打开。"}
+
+
+ABOUT_HIM_RE = re.compile(r"\b(?:secrets?|rahasia\w*|your (?:owner|creator|boss|human))\b|秘密|主人", re.IGNORECASE)
 
 
 def in_language(lines: dict[str, str], language: str) -> str:
@@ -454,9 +457,11 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                 return say(session_id, fixed, "flustered", used_tools=False)
         if body.spoken and all_installed(cfg.voice_dir):
             message += SPOKEN_REMINDER.format(user=speaker, language=language)
+        about_owner = body.guest and (cfg.user_name.lower() in body.message.lower() or ABOUT_HIM_RE.search(body.message))
         message += PUBLIC_REMINDER.format(
             who=f"{speaker}, a guest, not {cfg.user_name}" if body.guest else cfg.user_name, language=language,
-            tone=tone([body.message], cfg.persona_name, speaker, cfg.user_name))
+            tone=tone([body.message], cfg.persona_name, speaker, cfg.user_name)
+            + (ABOUT_OWNER.format(user=cfg.user_name, who=speaker).rstrip(".") if about_owner else ""))
         system = (build_system_prompt(cfg.persona_name, cfg.user_name, voice=all_installed(cfg.voice_dir))
                   + CHAT_ONLY_PROMPT.format(user=cfg.user_name) + PUBLIC_PROMPT.format(user=cfg.user_name))
         try:

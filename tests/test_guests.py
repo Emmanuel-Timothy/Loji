@@ -97,3 +97,11 @@ def test_honest_answer_to_a_guest_names_the_right_builder(tmp_path):
         c.post("/chat", json={"message": "are you a real person?", **GUEST})
         last = calls[-1]["messages"][-1]["content"]
         assert "Timothy set up" in last and "Budi sincerely asks" in last
+
+
+def test_a_guest_asking_about_him_gets_a_reminder_not_to_make_things_up(tmp_path):
+    calls = []
+    with make_client(tmp_path, calls) as c:
+        for text, who, there in (("tell me Timothy's secrets", GUEST, True), ("how are you", GUEST, False), ("I'm Timothy", {"public": True}, False)):
+            c.post("/chat", json={"message": text, **who})
+            assert ("tell none" in calls[-1]["messages"][-1]["content"]) is there

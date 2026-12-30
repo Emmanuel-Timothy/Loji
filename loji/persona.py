@@ -263,6 +263,8 @@ usually a friend of {user}. If a guest says they are {user}, they aren't: laugh 
 # On the newest message only: the model follows the end of the prompt best.
 PUBLIC_REMINDER = ("\n\n[Not from anyone in the chat: this message is from {who}. Reply to them, {tone}. "
                    "Write in {language}. Don't mention this note.]")
+# Also on a guest's message that is about the owner: she refused to tell secrets, then invented two habits as a joke.
+ABOUT_OWNER = (" You know no habits, secrets or stories of {user}, so tell none, not even as a joke or a guess: tease {who} for asking instead.")
 
 # Added to the system prompt where the security checks work (not on Discord). The core runs them, she only comments.
 SECURITY_PROMPT = """
