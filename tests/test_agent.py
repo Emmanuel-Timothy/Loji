@@ -61,7 +61,7 @@ def ollama_never(request):
 
 
 def make(tmp_path, fake, enabled=True):
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=enabled)
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False, agent_enabled=enabled)
     llm = OllamaClient(cfg, transport=httpx.MockTransport(ollama_never))
     h = HermesClient("http://hermes", "k", transport=httpx.MockTransport(fake), sleep=lambda s: None)
     return TestClient(create_app(cfg, llm, h))
@@ -117,7 +117,7 @@ def test_use_tools_false_uses_ollama(tmp_path):
             return httpx.Response(200, json={})
         calls.append(1)
         return httpx.Response(200, json={"message": {"content": "[emotion: happy]\nhey"}})
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=True)
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False, agent_enabled=True)
     h = HermesClient("http://hermes", "k", transport=httpx.MockTransport(FakeHermes()), sleep=lambda s: None)
     with TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(ollama)), h)) as c:
         r = c.post("/chat", json={"message": "hi", "use_tools": False}).json()
@@ -133,7 +133,7 @@ def test_hermes_down_falls_back_to_plain_chat(tmp_path):
         return httpx.Response(200, json={"message": {"content": "[emotion: happy]\nhey"}})
     def down(request):
         raise httpx.ConnectError("refused", request=request)
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=True)
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False, agent_enabled=True)
     h = HermesClient("http://hermes", "k", transport=httpx.MockTransport(down), sleep=lambda s: None)
     with TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(ollama)), h)) as c:
         r = c.post("/chat", json={"message": "hi"}).json()
@@ -151,7 +151,7 @@ def test_parse_approval_real_hermes_1_1_shape():
 
 
 def test_tools_on_without_key_is_503(tmp_path):
-    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_enabled=True, hermes_api_key="")
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False, agent_enabled=True, hermes_api_key="")
     with TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(ollama_never)))) as c:
         assert c.post("/chat", json={"message": "hi"}).status_code == 503
 

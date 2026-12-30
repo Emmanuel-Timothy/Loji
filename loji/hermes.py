@@ -5,6 +5,8 @@ Docs: https://hermesagent.com/docs/user-guide/features/api-server
 """
 from __future__ import annotations
 
+import json
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -28,6 +30,7 @@ class RunResult:
     output: str = ""
     approval: dict | None = None     # {request_id, execution_generation, summary}
     raw: dict = field(default_factory=dict)
+    tools: list[str] | None = None   # tools it called; None = not known
 
 
 def _first(d: dict, *keys, default=None):
@@ -98,7 +101,37 @@ class HermesClient:
         run_id = run.get("run_id") or run.get("id")
         if not run_id:
             raise HermesError(f"Hermes returned no run_id: {run}")
-        return self.wait(run_id)
+        tools: list[str] = []
+        followed = threading.Event()
+        watcher = threading.Thread(target=self._follow, args=(run_id, tools, followed), daemon=True)
+        watcher.start()
+        result = self.wait(run_id)
+        watcher.join(2)      # the stream ends with the run
+        result.tools = list(tools) if followed.is_set() else None
+        return result
+
+    def _follow(self, run_id: str, tools: list[str], followed: threading.Event) -> None:
+        """Note which tools a run calls, from its event stream. Best effort: the answer never depends on it."""
+        try:
+            with self.http.stream("GET", f"/v1/runs/{run_id}/events", timeout=self.timeout) as r:
+                if r.status_code != 200:
+                    return
+                followed.set()
+                name = ""
+                for line in r.iter_lines():
+                    if line.startswith("event:"):
+                        name = line[6:].strip()
+                    elif line.startswith("data:"):
+                        try:
+                            data = json.loads(line[5:])
+                        except ValueError:
+                            continue
+                        if isinstance(data, dict) and "tool.started" in (name, data.get("event"), data.get("type")):
+                            tools.append(str(data.get("tool") or data.get("name") or ""))
+                    elif not line:
+                        name = ""
+        except (httpx.HTTPError, RuntimeError):
+            pass
 
     def approve(self, run_id: str, approval: dict, allow: bool) -> RunResult:
         self._req("POST", f"/v1/runs/{run_id}/approval", json={

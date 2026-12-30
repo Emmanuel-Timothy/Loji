@@ -118,7 +118,7 @@ def _open_image(data: bytes) -> bytes | None:
         return to_jpeg(image)
 
 
-def _pdf(data: bytes, max_scans: int) -> tuple[str, list[tuple[str, bytes]], str]:
+def _pdf(data: bytes, max_scans: int, max_chars: int) -> tuple[str, list[tuple[str, bytes]], str]:
     import pypdfium2 as pdfium
     try:
         pdf = pdfium.PdfDocument(data)
@@ -144,7 +144,7 @@ def _pdf(data: bytes, max_scans: int) -> tuple[str, list[tuple[str, bytes]], str
                 scans.append((f"page {i + 1}", to_jpeg(page.render(scale=scale).to_pil())))
             else:
                 skipped.append(i + 1)
-            if size > MAX_STORED_CHARS:
+            if size > max_chars:
                 read = i + 1
                 break
     finally:
@@ -192,7 +192,7 @@ def _pptx(z: zipfile.ZipFile) -> str:
     return "\n\n".join(out)
 
 
-def _xlsx(data: bytes) -> str:
+def _xlsx(data: bytes, max_chars: int) -> str:
     from openpyxl import load_workbook
     book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     out, size = [], 0
@@ -204,7 +204,7 @@ def _xlsx(data: bytes) -> str:
                 if any(cells):
                     out.append(" | ".join(cells).rstrip(" |"))
                     size += len(out[-1])
-                if size > MAX_STORED_CHARS:
+                if size > max_chars:
                     return "\n".join(out)
     finally:
         book.close()
@@ -227,20 +227,20 @@ def _plain(data: bytes) -> str | None:
     return None
 
 
-def parse(name: str, data: bytes, max_scans: int = 4) -> _Parsed:
+def parse(name: str, data: bytes, max_scans: int = 4, max_chars: int = MAX_STORED_CHARS) -> _Parsed:
     name = clean_name(name)
     try:
         text, scans, note = None, [], ""
         if data[:1024].lstrip().startswith(b"%PDF-"):
             with _pdf_lock:
-                text, scans, note = _pdf(data, max_scans)
+                text, scans, note = _pdf(data, max_scans, max_chars)
         elif data[:4] == b"PK\x03\x04":
             with _unzip(data) as z:
                 names = set(z.namelist())
                 if "word/document.xml" in names:
                     text = _docx(z)
                 elif "xl/workbook.xml" in names:
-                    text = _xlsx(data)
+                    text = _xlsx(data, max_chars)
                 elif "ppt/presentation.xml" in names:
                     text = _pptx(z)
         else:
@@ -257,8 +257,8 @@ def parse(name: str, data: bytes, max_scans: int = 4) -> _Parsed:
     text = text.strip()
     if not text and not scans:
         raise AttachmentError(f"I couldn't find any text in {name}.")
-    if len(text) > MAX_STORED_CHARS:
-        text = text[:MAX_STORED_CHARS]
+    if len(text) > max_chars:
+        text = text[:max_chars]
         note = note or "the end of this file was not read"
     return _Parsed(name, "document", text, scans, note)
 

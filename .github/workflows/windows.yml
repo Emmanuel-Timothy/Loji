@@ -28,3 +28,10 @@ jobs:
           LOJI_UI_TESTS: "1"
           PYTHONIOENCODING: utf-8
         run: python -m pytest -v -s tests/test_winui.py
+      - name: Library, with the real PostgreSQL and pgvector
+        if: always()
+        shell: pwsh
+        run: |
+          $env:LOJI_TEST_DATABASE_URL = python tests/set_up_postgres.py "$env:RUNNER_TEMP\library postgres"
+          if ($LASTEXITCODE) { exit 1 }
+          python -m pytest -v tests/test_library.py tests/test_control.py tests/test_web.py

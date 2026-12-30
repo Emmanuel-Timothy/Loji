@@ -24,6 +24,7 @@ import psutil
 from dotenv import dotenv_values
 
 from loji.config import Config, load_config
+from loji.postgres import Postgres, PostgresError
 from loji.switches import read_tools_switch, write_tools_switch
 from loji.voice import read_voice_switch, write_voice_switch
 from loji.voice.models import all_installed
@@ -36,14 +37,14 @@ BASE_ENV = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 OFF, STARTING, RUNNING, STOPPING, FAILED, SETUP = "off", "starting", "running", "stopping", "failed", "setup"
-ORDER = ("ollama", "hermes", "core", "avatar", "telegram", "discord")
-TITLES = {"ollama": "Model (Ollama)", "hermes": "Web, PC and apps (Hermes)", "core": "Loji core",
+ORDER = ("ollama", "library", "hermes", "core", "avatar", "telegram", "discord")
+TITLES = {"ollama": "Model (Ollama)", "library": "Her library (PostgreSQL)", "hermes": "Web, PC and apps (Hermes)", "core": "Loji core",
           "avatar": "Chat window", "telegram": "Telegram bot", "discord": "Discord bot"}
 RUNNING_DETAIL = {"avatar": "Open", "telegram": "Only answers you",
                   "discord": "Chat only. Friends can mention her in a server."}
 MODULES = {"core": "loji", "avatar": "clients.avatar", "telegram": "clients.telegram",
            "discord": "clients.discord"}
-START_LIMIT = {"ollama": 40, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20, "discord": 20}  # seconds
+START_LIMIT = {"ollama": 40, "library": 60, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20, "discord": 20}  # seconds
 
 
 class PartError(Exception):
@@ -97,6 +98,8 @@ class Parts:
         self.pool = ThreadPoolExecutor(max_workers=len(ORDER))
         self.urls = {"ollama": self.cfg.ollama_host, "hermes": self.cfg.hermes_url,
                      "core": f"http://{self.cfg.host}:{self.cfg.port}"}
+        self.library = Postgres(self.cfg.postgres_dir, self.cfg.library_port)
+        self.urls["library"] = f"postgresql://127.0.0.1:{self.cfg.library_port}"
         self.health = {"ollama": "/api/ps", "hermes": "/health", "core": "/health"}
 
     # -- the internet switch ---------------------------------------------------
@@ -130,6 +133,13 @@ class Parts:
                 return "Hermes is not installed, see docs/hermes-setup.md"
             if not env.get("HERMES_API_KEY"):
                 return "Needs HERMES_API_KEY in .env, see docs/hermes-setup.md"
+        if key == "library":
+            if not self.cfg.library_enabled:
+                return "Turned off in config.yaml"
+            if self.cfg.database_url:
+                return "Uses your own PostgreSQL server"
+            if not self.library.installed():
+                return "Not set up yet, see docs/library.md"
         if key == "telegram":
             need = [n for n in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USER_ID") if not env.get(n)]
             if need:
@@ -160,6 +170,8 @@ class Parts:
 
     def ask(self, key: str) -> dict | None:
         """The server's own status JSON; None if it doesn't answer like the part we expect."""
+        if key == "library":        # doesn't speak HTTP
+            return {} if self.library.running() else None
         host, port = host_port(self.urls[key])
         try:
             r = httpx.get(f"http://{host}:{port}{self.health[key]}", timeout=12, trust_env=False)
@@ -193,6 +205,8 @@ class Parts:
                 where = "on the GPU" if size and vram >= size else f"{100 * vram // size if size else 0}% on the GPU"
                 return f"{m.get('name', 'model')} loaded, {where}"
             return "Model is resting. The next reply takes longer while it loads."
+        if key == "library":
+            return "Ready to search your documents"
         if key == "core":
             if data.get("tools_enabled") != self.tools_on():
                 return "Stop and start this part to apply the internet switch"
@@ -248,6 +262,8 @@ class Parts:
     def command(self, key: str) -> list[str]:
         if key == "ollama":
             return [self.ollama_exe() or "ollama", "serve"]
+        if key == "library":
+            return self.library.start_command()
         if key == "hermes":
             return [self.hermes_exe() or "hermes", "gateway"]
         python = Path(sys.executable).with_name("python.exe" if os.name == "nt" else Path(sys.executable).name)
@@ -294,6 +310,9 @@ class Parts:
             self.start("hermes")
         if not self.wait_up("ollama") and not self.cancel_start.is_set():
             raise PartError("Ollama did not start, so Loji has no model to talk with. Open its log for the reason.")
+        if not self.cancel_start.is_set() and not self.missing_setup("library"):
+            self.start("library")
+            self.wait_up("library")        # without it she just can't look in the documents
         for key in ("core", "avatar", "telegram", "discord"):
             if self.cancel_start.is_set():
                 return
@@ -332,6 +351,12 @@ class Parts:
                 proc = self.procs.pop(key, None)
                 if key == "hermes" and self.port_open(key):
                     self._hermes_stop()
+                if key == "library":
+                    try:
+                        self.library.stop()
+                    except PostgresError as e:
+                        raise PartError(f"Could not stop the library. {e}") from e
+                    return
                 targets = self._listeners(key) if key in self.urls else self.processes(key)
                 if proc and proc.poll() is None:
                     try:
@@ -358,7 +383,7 @@ class Parts:
         self.cancel_start.set()
         ollama = self.procs.get("ollama")
         problems = []
-        for key in ("discord", "telegram", "avatar", "core", "hermes"):
+        for key in ("discord", "telegram", "avatar", "core", "hermes", "library"):
             try:
                 self.stop(key)
             except PartError as e:
@@ -376,7 +401,7 @@ class Parts:
         host, port = host_port(self.urls["ollama"])
         for m in (self.ask("ollama") or {}).get("models", []):
             name = m.get("name", "")
-            if name in (self.cfg.model_name, self.cfg.vision_model) or "loji" in name:
+            if name in (self.cfg.model_name, self.cfg.vision_model, self.cfg.library_model) or "loji" in name:
                 try:
                     httpx.post(f"http://{host}:{port}/api/generate", json={"model": name, "keep_alive": 0},
                                timeout=10, trust_env=False)

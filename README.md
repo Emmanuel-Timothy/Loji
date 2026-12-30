@@ -14,6 +14,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Discord bot, chat only (your accounts in direct messages, friends in a server): see [docs/discord.md](docs/discord.md)
 - Security checks, "is this safe?" and "check my PC" (look only): see [docs/security.md](docs/security.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
+- Library: she looks things up in your own documents (PostgreSQL + pgvector), see [docs/library.md](docs/library.md)
+- Current news: she checks the web by herself when you bring up something recent, see [docs/web.md](docs/web.md)
 - Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
 - Memory: she saves lasting facts about you by herself, see [docs/memory.md](docs/memory.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
@@ -27,6 +29,8 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `loji/memory.py` | picks lasting facts out of chats, forgets on request ([docs/memory.md](docs/memory.md)) |
 | `loji/llm.py` | Ollama client (native `/api/chat` for `think` + `num_ctx`) |
 | `loji/attachments.py` | reads files and pictures sent with a message |
+| `loji/web.py` | notices when a message needs the web |
+| `loji/library.py`, `loji/postgres.py` | document search, and the PostgreSQL server it runs on |
 | `loji/safety.py` | "is this safe?": rules for links, messages, scripts, logs and files |
 | `loji/report_language.py` | the report lines in Indonesian and Chinese |
 | `loji/checkup.py` | read-only PC security checkup |
@@ -52,12 +56,14 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | `/health` | | model, Ollama reachable, emotions |
-| POST | `/chat` | `{"message": "...", "session_id": "default", "use_tools": null, "attachments": [{"name": "a.pdf", "data": "<base64>"}]}` (attachments optional) | `{"reply", "emotion", "session_id", "message_id", "used_tools", "pending_action"}` |
+| POST | `/chat` | `{"message": "...", "session_id": "default", "use_tools": null, "attachments": [{"name": "a.pdf", "data": "<base64>"}]}` (attachments optional) | `{"reply", "emotion", "session_id", "message_id", "used_tools", "pending_action", "sources"}` |
 | GET | `/pending` | `?session_id=default` | actions waiting for approval |
 | POST | `/chat/confirm` | `{"run_id": "...", "approve": true}` | the reply after the action ran (or was denied) |
 | GET | `/history` | `?session_id=default&limit=50` | stored messages |
 | DELETE | `/history` | `?session_id=default` | clears one session |
 | | `/voice...` | speaking and listening, see [docs/voice.md](docs/voice.md) | |
+| GET | `/library` | | documents, what she is reading now |
+| POST | `/library/scan` | | look for new documents now |
 | GET/POST | `/facts` | `{"fact": "..."}` | long-term facts (injected into the system prompt) |
 | DELETE | `/facts/{id}` | | |
 

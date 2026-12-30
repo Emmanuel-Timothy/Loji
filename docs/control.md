@@ -6,6 +6,7 @@ that opens the same window. Opening it twice brings the first window to the fron
 | Part | What the window runs | Running means |
 |---|---|---|
 | Model (Ollama) | `ollama serve` | Ollama answers on its port |
+| Her library (PostgreSQL) | `pg_ctl start` on `data/postgres` | the server runs on its port |
 | Web, PC and apps (Hermes) | `hermes gateway` | Hermes answers on its port |
 | Loji core | `python -m loji` | the core answers `/health` |
 | Chat window | `python -m clients.avatar` | the process exists |
@@ -19,6 +20,7 @@ that opens the same window. Opening it twice brings the first window to the fron
   window didn't start it.
 - **Choose her apps** opens `apps.yaml`, the list of apps she may open ([apps.md](apps.md)).
 - **What she remembers** lists what she saved about you, with a Forget button for each ([memory.md](memory.md)).
+- **Her library** lists the documents she can search and opens their folder ([library.md](library.md)).
 - **Let Loji use the internet, this PC and your apps**: when off, no message uses Hermes, whatever the
   client asks for (including `/tools on` in Telegram; Discord never uses it). It applies from the next message and is
   remembered in `data/switches.json`.

@@ -14,6 +14,7 @@ agent:
   # Needs `hermes gateway` running; if it isn't, Loji answers without tools.
   enabled: true
   hermes_url: http://127.0.0.1:8642   # API key: HERMES_API_KEY in .env
+  look_up_news: true          # she checks the web by herself when you bring up something recent, see docs/web.md
   timeout_seconds: 300
   poll_seconds: 1.0
 
@@ -22,6 +23,15 @@ attachments:
   vision_model: qwen3-vl:4b-instruct  # sees pictures and scanned pages: ollama pull qwen3-vl:4b-instruct
   max_scanned_pages: 4        # per PDF; pages with real text have no limit
   max_tokens: 6000            # room for file contents in one prompt; keep well under model.num_ctx
+
+library:
+  # Your own documents, searched for every private message. Set up once, see docs/library.md.
+  enabled: true
+  folder: data/library        # put documents here, subfolders too; a full path works as well
+  model: qwen3-embedding:0.6b # turns text into vectors, on the CPU. Changing it makes her read everything again
+  passages: 5                 # how many she gets per message, at most
+  min_similarity: 0.4         # 0 to 1; higher = she uses documents only when they fit really well
+  port: 54329                 # her own PostgreSQL, on this PC only
 
 telegram:
   # Telegram bot: python -m clients.telegram  (token + your user ID go in .env)

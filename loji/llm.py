@@ -22,6 +22,10 @@ class LLMError(RuntimeError):
     pass
 
 
+# What this family of embedding models expects in front of a question (documents go in as they are)
+QUERY_PREFIX = "Instruct: Given a question or message, retrieve passages from the user's documents that answer it\nQuery:"
+
+
 class VisionMissing(LLMError):
     """The vision model isn't set up; the text says how to fix it."""
 
@@ -94,6 +98,33 @@ class OllamaClient:
         if not text:
             raise LLMError("The vision model returned nothing for that picture. Try again.")
         return text
+
+    def embed(self, texts: list[str], query: bool = False) -> list[list[float]]:
+        """Vectors for the library. On the CPU: the main and vision models already fill the GPU."""
+        model = self.cfg.library_model
+        payload = {"model": model, "input": [QUERY_PREFIX + t for t in texts] if query else texts,
+                   "keep_alive": "30m", "options": {"num_gpu": 0, "num_ctx": 2048}}
+        try:
+            r = self.http.post("/api/embed", json=payload)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Cannot reach Ollama at {self.cfg.ollama_host}: {e}") from e
+        if r.status_code == 404:
+            raise LLMError(f"The embedding model is missing. Install it once with: ollama pull {model}")
+        if r.status_code != 200:
+            raise LLMError(f"The embedding model failed ({r.status_code}): {r.text[:300]}")
+        vectors = r.json().get("embeddings") or []
+        if len(vectors) != len(texts) or any(len(v) != 1024 for v in vectors):
+            raise LLMError(f"{model} doesn't give vectors of 1024 numbers, which the library needs.")
+        return vectors
+
+    def pull(self, model: str) -> None:
+        """Download a model (does nothing when it is there)."""
+        try:
+            r = self.http.post("/api/pull", json={"model": model, "stream": False}, timeout=3600)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Cannot reach Ollama at {self.cfg.ollama_host}: {e}") from e
+        if r.status_code != 200:
+            raise LLMError(f"Ollama could not download {model}: {r.text[:300]}")
 
     def ping(self) -> bool:
         try:

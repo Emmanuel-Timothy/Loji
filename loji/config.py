@@ -29,6 +29,7 @@ class Config:
     memory_learn_after: float = 20
     memory_facts: int = 40
     agent_enabled: bool = False
+    agent_look_up: bool = True
     hermes_url: str = "http://127.0.0.1:8642"
     hermes_api_key: str = ""
     agent_timeout_seconds: float = 300
@@ -36,6 +37,13 @@ class Config:
     vision_model: str = "qwen3-vl:4b-instruct"
     vision_max_scans: int = 4
     attachment_tokens: int = 6000
+    library_enabled: bool = True
+    library_folder: Path = ROOT / "data" / "library"
+    library_model: str = "qwen3-embedding:0.6b"
+    library_passages: int = 5
+    library_min_similarity: float = 0.4
+    library_port: int = 54329
+    database_url: str = ""      # his own PostgreSQL instead of the one in data/postgres
     voice_speaker: int = 0
     voice_speed: float = 1.05
     voice_chinese_speed: float = 0.9
@@ -47,6 +55,11 @@ class Config:
     def voice_dir(self) -> Path:
         """Speech models (downloaded once, git-ignored)."""
         return self.db_path.parent / "voice"
+
+    @property
+    def postgres_dir(self) -> Path:
+        """Loji's own PostgreSQL: programs, data and password (git-ignored)."""
+        return self.db_path.parent / "postgres"
 
     @property
     def voice_switch(self) -> Path:
@@ -61,6 +74,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
     m, s, mem, p, a, v = (raw.get(k, {}) or {} for k in ("model", "server", "memory", "persona", "agent", "voice"))
     att = raw.get("attachments", {}) or {}
+    lib = raw.get("library", {}) or {}
     db_path = Path(mem.get("db_path", "data/loji.db"))
     if not db_path.is_absolute():
         db_path = ROOT / db_path
@@ -81,6 +95,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         persona_name=p.get("name", "Loji"),
         user_name=p.get("user_name", "Timothy"),
         agent_enabled=bool(a.get("enabled", False)),
+        agent_look_up=bool(a.get("look_up_news", True)),
         hermes_url=a.get("hermes_url", "http://127.0.0.1:8642"),
         hermes_api_key=os.getenv("HERMES_API_KEY", ""),
         agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
@@ -88,6 +103,13 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         vision_model=str(att.get("vision_model") or ""),
         vision_max_scans=int(att.get("max_scanned_pages", 4)),
         attachment_tokens=int(att.get("max_tokens", 6000)),
+        library_enabled=bool(lib.get("enabled", True)),
+        library_folder=ROOT / Path(lib.get("folder") or "data/library").expanduser(),
+        library_model=str(lib.get("model") or "qwen3-embedding:0.6b"),
+        library_passages=int(lib.get("passages", 5)),
+        library_min_similarity=float(lib.get("min_similarity", 0.4)),
+        library_port=int(lib.get("port", 54329)),
+        database_url=os.getenv("LOJI_DATABASE_URL", ""),
         voice_speaker=int(v.get("speaker", 0)),
         voice_speed=float(v.get("speed", 1.05)),
         voice_chinese_speed=float(v.get("chinese_speed", 0.9)),

@@ -89,6 +89,13 @@ class LojiClient:
     def forget_fact(self, fact_id: int) -> None:
         self._req("DELETE", f"/facts/{fact_id}", timeout=10)
 
+    # -- her library -------------------------------------------------------------
+    def library(self) -> dict:
+        return self._req("GET", "/library", timeout=15)
+
+    def library_scan(self) -> None:
+        self._req("POST", "/library/scan", timeout=10)
+
     # -- voice (the speech models run in the core) -----------------------------
     def voice_status(self, size: bool = False) -> dict:
         return self._req("GET", "/voice" + ("?size=true" if size else ""), timeout=60 if size else 5)

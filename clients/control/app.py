@@ -161,6 +161,7 @@ class ControlApp:
         more.pack(anchor="w", padx=(px(22), 0), pady=(px(8), 0))
         self._button(more, "Choose her apps", self.edit_apps, width=16).pack(side="left")
         self._button(more, "What she remembers", self.show_memory, width=20).pack(side="left", padx=(px(8), 0))
+        self._button(more, "Her library", self.show_library, width=11).pack(side="left", padx=(px(8), 0))
 
         foot = tk.Frame(r, bg=BG)
         foot.pack(fill="x", padx=px(20), pady=(px(12), px(16)))
@@ -341,6 +342,13 @@ class ControlApp:
             return
         MemoryWindow(self, LojiClient(self.parts.urls["core"]))
 
+    def show_library(self) -> None:
+        core = self.status.get("core")
+        if not core or core.state != RUNNING:
+            self.say("Start Loji first, then you can see her library.")
+            return
+        LibraryWindow(self, LojiClient(self.parts.urls["core"]))
+
     def add_shortcut(self) -> None:
         def done(error: str) -> None:
             if not error:
@@ -405,12 +413,13 @@ class ControlApp:
 
 class MemoryWindow:
     """Everything Loji has saved about the user, with a Forget button for each."""
+    TITLE = "What Loji remembers"
 
     def __init__(self, app: ControlApp, client: LojiClient):
         self.app, self.client = app, client
         px = app.px
         self.win = tk.Toplevel(app.root, bg=BG)
-        self.win.title("What Loji remembers")
+        self.win.title(self.TITLE)
         self.win.geometry(f"{px(560)}x{px(460)}")
         self.win.minsize(px(380), px(240))
         self.head = tk.Label(self.win, text="Loading", bg=BG, fg=DIM, font=app.font, anchor="w", justify="left",
@@ -488,6 +497,63 @@ class MemoryWindow:
             else:
                 self.load()
         self._do(lambda: self.client.forget_fact(fact_id), then)
+
+
+class LibraryWindow(MemoryWindow):
+    """The documents she can search, and what she is reading now."""
+    TITLE = "Loji's library"
+
+    def __init__(self, app: ControlApp, client: LojiClient):
+        self.shown = None
+        super().__init__(app, client)
+        self.folder = ""
+        self.open_btn = app._button(self.win, "Open the folder", self.open_folder, width=16)
+        self.open_btn.configure(state="disabled")
+        self.open_btn.pack(anchor="w", padx=app.px(20), pady=(0, app.px(16)))
+        self._do(client.library_scan, lambda _out, _error: None)    # new files show up right away
+
+    def load(self) -> None:
+        def then(data, error: str) -> None:
+            if not error:
+                self.show(data)
+            self.win.after(2000, self.load)
+        self._do(self.client.library, then)
+
+    def open_folder(self) -> None:
+        try:
+            os.startfile(self.folder)
+        except (AttributeError, OSError) as e:
+            self.head.configure(text=f"Could not open {self.folder}: {e}", fg=ERR)
+
+    def show(self, data: dict) -> None:
+        if data == self.shown:      # nothing new: keep the scroll position
+            return
+        px, docs = self.app.px, data["documents"]
+        self.shown, self.folder = data, data["folder"]
+        self.open_btn.configure(state="normal" if data["set_up"] else "disabled")
+        for child in self.box.winfo_children():
+            child.destroy()
+        self.labels = []
+        if not data["set_up"]:
+            text = "Not set up yet. docs/library.md has the one command it needs."
+        elif data["reading"]:
+            text = f"Reading {data['reading']}. {data['waiting']} left."
+        elif data["problem"]:
+            text = data["problem"]
+        elif docs:
+            text = "She looks in these when you ask her something. Put more in the folder and she reads them within a minute."
+        else:
+            text = "Empty. Put PDF, Word, PowerPoint, Excel or text files in the folder and she reads them within a minute."
+        self.head.configure(text=text, fg=ERR if data["problem"] and not data["reading"] else DIM)
+        width = max(px(120), self.canvas.winfo_width() - px(120))
+        for d in docs:
+            row = tk.Frame(self.box, bg=PANEL)
+            row.pack(fill="x", padx=px(12), pady=px(5))
+            for text, color in ((d["path"], FG), (d["error"] or d["note"], ERR if d["error"] else DIM)):
+                if text:
+                    label = tk.Label(row, text=text, bg=PANEL, fg=color, font=self.app.font, anchor="w", justify="left", wraplength=width)
+                    label.pack(fill="x")
+                    self.labels.append(label)
 
 
 def make_shortcut(folder: Path | None = None) -> None:
