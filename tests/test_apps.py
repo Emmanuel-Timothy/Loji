@@ -422,9 +422,9 @@ def test_core_catches_a_claim_without_doing(tmp_path, t):
 
 
 def test_no_second_run_when_no_app_was_asked_for(tmp_path, t):
-    hermes, client = core(tmp_path, t, [lambda: "A poem"])
+    hermes, client = core(tmp_path, t, [lambda: "A joke"])
     with client as c:
-        assert c.post("/chat", json={"message": "write me a poem"}).json()["reply"] == "A poem"
+        assert c.post("/chat", json={"message": "tell me a joke"}).json()["reply"] == "A joke"
 
 
 def test_reply_language():

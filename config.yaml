@@ -44,7 +44,7 @@ telegram:
   skip_older_than_minutes: 10 # ignore messages sent while the bot was off
 
 discord:
-  # Discord bot: python -m clients.discord  (token + your user IDs go in .env). Chat only, never tools.
+  # Discord bot: python -m clients.discord  (token + your user IDs go in .env). Chat and web search only, never PC tools.
   session_id: discord         # private chat of your accounts; every server channel gets its own next to it
   servers: true               # answer in servers when mentioned; false = direct messages only
   show_emotion: true          # emoji in front of each reply

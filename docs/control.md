@@ -22,7 +22,7 @@ that opens the same window. Opening it twice brings the first window to the fron
 - **What she remembers** lists what she saved about you, with a Forget button for each ([memory.md](memory.md)).
 - **Her library** lists the documents she can search and opens their folder ([library.md](library.md)).
 - **Let Loji use the internet, this PC and your apps**: when off, no message uses Hermes, whatever the
-  client asks for (including `/tools on` in Telegram; Discord never uses it). It applies from the next message and is
+  client asks for (including `/tools on` in Telegram; on Discord it only turns web search off). It applies from the next message and is
   remembered in `data/switches.json`.
 - **Read replies out loud in the chat window**: the same switch as Voice on/off there ([voice.md](voice.md)).
 - Closing the window asks whether to stop Loji or leave it running.

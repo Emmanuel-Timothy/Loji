@@ -92,9 +92,10 @@ def test_without_the_web_she_says_so(tmp_path):
         c.post("/chat", json=NEWS)
         assert "can't check the web right now" in model.chats[0] and "Call web_search" not in model.chats[0]
         model.checks.clear()
-        c.post("/chat", json={**NEWS, "chat_only": True})      # Discord
-        c.post("/chat", json={**NEWS, "public": True})
-        assert not model.checks
+        for where in ({"chat_only": True}, {"public": True}):       # Discord, with the internet switch off
+            asked = len(model.chats)
+            reply = c.post("/chat", json={**NEWS, **where}).json()["reply"]
+            assert "switched off" in reply and len(model.chats) == asked and model.checks     # said by the core
 
 
 def test_switched_off_in_the_config(tmp_path):

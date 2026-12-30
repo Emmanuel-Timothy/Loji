@@ -11,7 +11,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - M4 avatar window reading emotions from `/chat`: done, see [docs/avatar.md](docs/avatar.md)
 - M5 Telegram bot (long polling, locked to your user ID, Approve/Deny buttons): this commit, see [docs/telegram.md](docs/telegram.md)
 - Files and pictures from the chat window and Telegram: done, see [docs/files.md](docs/files.md)
-- Discord bot, chat only (your accounts in direct messages, friends in a server): see [docs/discord.md](docs/discord.md)
+- Discord bot, chat and web search only (your accounts in direct messages, friends in a server): see [docs/discord.md](docs/discord.md)
 - Security checks, "is this safe?" and "check my PC" (look only): see [docs/security.md](docs/security.md)
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Library: she looks things up in your own documents (PostgreSQL + pgvector), see [docs/library.md](docs/library.md)
@@ -45,7 +45,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 | `clients/avatar/` | Tkinter avatar: chat + animated face (`python -m clients.avatar`) |
 | `clients/avatar/renderers/` | swappable art: `anime` and `redline` (F2 switches), `face` (simple), `sprites` (image per emotion) |
 | `clients/telegram/` | Telegram bot: long polling, one allowed user (`python -m clients.telegram`) |
-| `clients/discord/` | Discord bot: chat only (`python -m clients.discord`) |
+| `clients/discord/` | Discord bot: chat and web search (`python -m clients.discord`) |
 | `evals/` | fixed cysec refusal test set + runner (`python -m evals.refusal_test`) |
 | `scripts/heretic/` | Heretic config, PowerShell steps, LoRA merge for 16 GB RAM |
 | `training/` | dataset builder (`training.build`) and QLoRA training (`training.train`) |

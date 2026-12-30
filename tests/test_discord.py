@@ -230,6 +230,17 @@ def test_command_with_a_file_and_with_the_core_down():
     assert "127.0.0.1" not in c.said[-1] and len(c.said) == 2
 
 
+def test_pages_she_read_are_linked():
+    chat, core = make()
+    core.chat = lambda *a, **kw: {"reply": "Found it", "emotion": "happy", "links": [
+        {"title": "a.com", "url": "https://a.com/x"}, {"title": "b.com", "url": "https://b.com/(y)"}]}
+    said = run(chat, message(chat, FRIEND, "google it", server=True))
+    assert said == ["😊 Found it\n-# Pages I read: [a.com](<https://a.com/x>) · [b.com](<https://b.com/%28y%29>)"]
+    c = command(ME)
+    asyncio.run(chat.on_command(c, "google it"))
+    assert "Pages I read" in c.said[-1]
+
+
 def test_command_reply_stays_within_five_messages():
     chat, core = make()
     core.chat = lambda *a, **kw: {"reply": "word " * 5000, "emotion": "happy"}

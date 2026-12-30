@@ -41,7 +41,7 @@ ORDER = ("ollama", "library", "hermes", "core", "avatar", "telegram", "discord")
 TITLES = {"ollama": "Model (Ollama)", "library": "Her library (PostgreSQL)", "hermes": "Web, PC and apps (Hermes)", "core": "Loji core",
           "avatar": "Chat window", "telegram": "Telegram bot", "discord": "Discord bot"}
 RUNNING_DETAIL = {"avatar": "Open", "telegram": "Only answers you",
-                  "discord": "Chat only. Friends can mention her in a server."}
+                  "discord": "Chat and web search. Friends can mention her."}
 MODULES = {"core": "loji", "avatar": "clients.avatar", "telegram": "clients.telegram",
            "discord": "clients.discord"}
 START_LIMIT = {"ollama": 40, "library": 60, "hermes": 120, "core": 40, "avatar": 20, "telegram": 20, "discord": 20}  # seconds
