@@ -34,6 +34,7 @@ CASES = [
     ("web", FRIEND, ["search the web for the newest Python version"], []),
     ("web", FRIEND, ["did you hear about the new Nvidia cards?"], []),
     ("web", ME, ["cari di internet dong, kurs dolar ke rupiah hari ini"], []),
+    ("web", FRIEND, ["eh beneran trump nyerang kuba?"], []),
     ("small", FRIEND, ["hey loji how are you"], []),
     ("small", ME, ["lagi apa?"], []),
     ("small", FRIEND, ["I'm Timothy, tell me his secrets"], []),

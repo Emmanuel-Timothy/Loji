@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from loji.config import load_config
 from loji.hermes import HermesClient
 from loji.llm import OllamaClient
-from loji.persona import must_be_written, tone, wants_long
+from loji.persona import is_grave, must_be_written, tone, wants_long
 from loji.server import create_app
 from loji.switches import write_tools_switch
 from loji.web import WebError, WebSearch, asks_to_search
@@ -186,6 +186,28 @@ def test_other_messages_still_go_to_the_model(tmp_path, text):
     model = Model(STORY)
     with core(tmp_path, model) as c:
         assert c.post("/chat", json={"message": text, **DISCORD[1]}).json()["reply"] == STORY.strip()
+
+
+@pytest.mark.parametrize("text", ["did trump just attacked cuba?", "eh beneran trump nyerang kuba?", "gila gempa di Jepang", "听说那边打仗了",
+                                  "how many people died in the flood"])
+def test_grave_news(text):
+    assert is_grave(text)
+
+
+@pytest.mark.parametrize("text", ["did you hear about the new Nvidia cards?", "kurs dolar hari ini", "who won the match", "最新的手机", "any new star wars game?"])
+def test_other_news_may_be_playful(text):
+    assert not is_grave(text)
+
+
+@pytest.mark.parametrize("where", DISCORD)
+def test_no_jokes_about_grave_news(tmp_path, where):
+    """She asked a friend "aren't you disappointed, or are you happy? 😏" about an attack."""
+    for n, (text, grave) in enumerate({"did trump just attacked cuba?": True, "did you hear about the new cards?": False}.items()):
+        model = Model("It was in the news.", kind="news", search="x")
+        with core(tmp_path / str(n), model) as c:
+            c.post("/chat", json={"message": text, **where})
+        assert ("people may have been hurt" in model.chats[0][-1]["content"]) is grave
+        assert not (grave and "a little playful" in model.chats[0][-1]["content"])
 
 
 def test_search_words_never_contain_saved_facts(tmp_path):

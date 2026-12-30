@@ -1,4 +1,13 @@
 """Chats where Loji can't control the PC (chat_only), and chats other people can read (public)."""
+from dataclasses import replace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from loji.config import load_config
+from loji.llm import OllamaClient
+from loji.server import create_app
 from tests.test_core import make_client
 
 GUEST = {"public": True, "guest": "Budi", "session_id": "discord-7"}
@@ -105,3 +114,13 @@ def test_a_guest_asking_about_him_gets_a_reminder_not_to_make_things_up(tmp_path
         for text, who, there in (("tell me Timothy's secrets", GUEST, True), ("how are you", GUEST, False), ("I'm Timothy", {"public": True}, False)):
             c.post("/chat", json={"message": text, **who})
             assert ("tell none" in calls[-1]["messages"][-1]["content"]) is there
+
+
+@pytest.mark.parametrize("reply", ["[guest Budi]: any news\n  about cards?\n\n\nI heard!", "[emotion: happy]\n[guest Budi]: any news about cards?\nI heard!",
+                                   "[Budi]: I heard!", "I heard!"])
+def test_she_never_repeats_the_labelled_question(tmp_path, reply):
+    """qwen3:8b started a reply with "[guest Vanillo]: did you hear about ..."."""
+    model = lambda r: httpx.Response(200, json={"message": {"content": reply}})
+    cfg = replace(load_config(), db_path=tmp_path / "loji.db", agent_look_up=False)
+    with TestClient(create_app(cfg, OllamaClient(cfg, transport=httpx.MockTransport(model)))) as c:
+        assert c.post("/chat", json={"message": "any news about cards?", **GUEST}).json()["reply"] == "I heard!"

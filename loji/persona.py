@@ -474,6 +474,20 @@ def tone(messages: list[str], name: str, user: str, owner: str = "") -> str:
     return PLAYFUL
 
 
+GRAVE = ("calmly and seriously, because this is news in which people may have been hurt: no jokes, no teasing, no smirking emoji, and never "
+         "ask whether someone is happy or disappointed about it. In a few short sentences, or more if more was asked for")
+_GRAVE_RE = re.compile(
+    r"\b(?:attack(?:ed|s|ing)?|invad\w+|invasion|air ?strikes?|missiles?|bomb(?:s|ed|ing|ings)?|(?<!star )wars?|shooting|shot dead|massacre|terror\w*|"
+    r"kill(?:ed|s|ing)|died|dead|deaths?|earthquake|tsunami|flood(?:s|ed|ing)?|eruption|wildfires?|plane crash|crashed|hostages?|"
+    r"(?:meny|di)?serang\w*|nyerang\w*|perang|bom|rudal|tewas|meninggal|korban|gempa|banjir|longsor|erupsi|kebakaran|teror\w*|jatuhnya pesawat)\b"
+    r"|袭击|攻击|打仗|战争|空袭|导弹|轰炸|爆炸|死亡|遇难|地震|海啸|洪水|火灾|坠机", re.IGNORECASE)
+
+
+def is_grave(message: str) -> bool:
+    """News about violence, deaths or disasters. Only meaningful for a message that is about news."""
+    return bool(_GRAVE_RE.search(message))
+
+
 def says_nothing(text: str) -> bool:
     """Too little left after without_stock_lines(), like "What's next?"."""
     return len(re.findall(r"[\u4e00-\u9fff]|[a-z'’]+", text.lower())) < 8
@@ -498,6 +512,13 @@ def said_by(label: str, text: str) -> str:
 
 def without_name_label(text: str, name: str) -> str:
     return re.sub(rf"^\s*(?:\[{re.escape(name)}\]\s*[:：]?|{re.escape(name)}\s*[:：])\s*", "", text)
+
+
+def without_echo(text: str, label: str, message: str) -> str:
+    """Without the labelled question she sometimes repeats first ("[guest Budi]: any news?")."""
+    asked = r"\s+".join(re.escape(w) for w in message.split())
+    label = rf"\[(?:{re.escape(label)}|{re.escape(label.removeprefix('guest '))})\]\s*[:：]?\s*"
+    return re.sub(rf"^\s*{label}(?:{asked}\s*)?", "", text) or text
 
 
 def _emotion_list() -> str:
