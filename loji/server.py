@@ -26,11 +26,11 @@ from .config import Config, load_config
 from .db import Store
 from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .library import Library, LibraryError, Passage, asks_library, worth_searching
-from .llm import LLMError, OllamaClient, VisionMissing
+from .llm import LLMError, LLMReply, OllamaClient, VisionMissing
 from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
 from .persona import (ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       CANT_LOOK_UP, LIBRARY_NOTHING, LIBRARY_NOTHING_WEB, LIBRARY_OFF, LIBRARY_PROMPT, LIBRARY_REMINDER, LOOK_UP,
-                      NOT_LOOKED_UP,
+                      NOT_LOOKED_UP, NOT_WRITTEN, WEB_NOTHING, WEB_REMINDER, WEB_RESULTS, WEB_WHAT, only_announced,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
@@ -39,7 +39,8 @@ from .phrases import mandarin_lesson
 from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
                      without_downplaying, without_promises, without_wrong_numbers, worth_showing)
 from .switches import read_tools_switch
-from .web import NEWS, what_to_search, worth_checking
+from .web import (NEWS, WebError, WebSearch, asks_to_search, render_pages, search_words, what_to_search,
+                  worth_checking)
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
 
@@ -108,6 +109,7 @@ class ChatOut(BaseModel):
     used_tools: bool = False
     pending_action: PendingAction | None = None
     sources: list[str] = []         # library passages she was given with this message
+    links: list[dict] = []          # web pages she was given (chats without tools): title, url
 
 
 class ConfirmIn(BaseModel):
@@ -127,7 +129,7 @@ class FactIn(BaseModel):
 
 def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                hermes: HermesClient | None = None, apps: Apps | None = None,
-               voice: VoiceEngine | None = None) -> FastAPI:
+               voice: VoiceEngine | None = None, web: WebSearch | None = None) -> FastAPI:
     cfg = cfg or load_config()
     voice = voice or VoiceEngine(cfg.voice_dir, cfg.voice_speaker, cfg.voice_speed,
                                  cfg.voice_chinese_speed, cfg.voice_threads, cfg.voice_pitch,
@@ -144,12 +146,14 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                                             timeout_seconds=cfg.agent_timeout_seconds,
                                             poll_seconds=cfg.agent_poll_seconds)
         app.state.apps = apps     # made on first use: it needs Windows
+        app.state.web = web or WebSearch(cfg.tavily_api_key)
         app.state.memory = Memory(cfg, app.state.llm)
         app.state.memory.start()
         app.state.library = Library(cfg, app.state.llm, lambda: app.state.memory.chatting > 0)
         app.state.library.start()
         yield
         app.state.library.close()
+        app.state.web.close()
         app.state.memory.close()
         app.state.store.close()
         app.state.llm.close()
@@ -358,6 +362,46 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             return [], LIBRARY_OFF if asked else ""
         return found, (LIBRARY_NOTHING_WEB if web else LIBRARY_NOTHING) if asked and not found else ""
 
+    async def from_web(text: str, message: str, past: list[dict], user: str) -> tuple[str, list[dict]]:
+        """For chats without tools: (`message` with what the web says about `text`, links). The core searches, the
+        model only reads. Only words from this chat go out."""
+        asked = asks_to_search(text)
+        if not asked and not (cfg.agent_look_up and worth_checking(text)):
+            return message, []
+        today, kind = f"{_dt.date.today():%A, %d %B %Y}", ""
+        try:
+            if asked:
+                words = await run_in_threadpool(search_words, app.state.llm, text, past, cfg.persona_name, user, today)
+            else:
+                kind, words = await run_in_threadpool(what_to_search, app.state.llm, text, past, cfg.persona_name, user, today)
+        except LLMError as e:
+            log.warning("Could not check whether this needs the web: %s", e)
+            return message, []
+        if not words:
+            return message + (WEB_WHAT.format(user=user) if asked else ""), []
+        if not tools_on():
+            return message + CANT_LOOK_UP.format(user=user), []
+        try:
+            pages = await run_in_threadpool(app.state.web.search, words, kind == NEWS, asked)
+        except WebError as e:
+            log.warning("%s", e)
+            return message + CANT_LOOK_UP.format(user=user), []
+        shown = words.replace('"', "'")
+        if not pages:
+            return message + WEB_NOTHING.format(user=user, search=shown), []
+        return (WEB_RESULTS.format(search=shown, results=render_pages(pages), message=message)
+                + WEB_REMINDER.format(user=user, today=today)), [{"title": p.site, "url": p.url} for p in pages]
+
+    async def ask_model(messages: list[dict], asked: str, user: str, language: str) -> LLMReply:
+        """One more try when a story was asked for and only announced."""
+        result = await run_in_threadpool(app.state.llm.chat, messages)
+        if only_announced(asked, parse_reply(result.content)[0]):
+            last = {**messages[-1], "content": messages[-1]["content"] + NOT_WRITTEN.format(user=user, language=language)}
+            again = await run_in_threadpool(app.state.llm.chat, [*messages[:-1], last])
+            if len(again.content) > len(result.content):
+                return again
+        return result
+
     async def public_chat(body: ChatIn) -> ChatOut:
         """A chat other people read. No facts, no tools, and its history never mixes with a private one."""
         store: Store = app.state.store
@@ -373,6 +417,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             message += attachments_reminder(body.message, speaker)
             budget = max(0, budget - used)
         language = reply_language(body.message, speaker)
+        links: list[dict] = []
+        if not files:
+            message, links = await from_web(body.message, message, store.recent_messages(session_id, 6), speaker)
         if body.spoken and all_installed(cfg.voice_dir):
             message += SPOKEN_REMINDER.format(user=speaker, language=language)
         message += PUBLIC_REMINDER.format(
@@ -381,9 +428,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         system = (build_system_prompt(cfg.persona_name, cfg.user_name, voice=all_installed(cfg.voice_dir))
                   + CHAT_ONLY_PROMPT.format(user=cfg.user_name) + PUBLIC_PROMPT.format(user=cfg.user_name))
         try:
-            result = await run_in_threadpool(app.state.llm.chat, [
+            result = await ask_model([
                 {"role": "system", "content": system}, *history_for_model(session_id, body.message, budget),
-                {"role": "user", "content": message}])
+                {"role": "user", "content": message}], body.message, speaker, language)
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
@@ -393,7 +440,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         mid = store.add_message(session_id, "user", said)
         if files:
             store.add_attachments(mid, files)
-        return say(session_id, text, emotion, used_tools=False)
+        out = say(session_id, text, emotion, used_tools=False)
+        out.links = links
+        return out
 
     @app.post("/chat", response_model=ChatOut)
     async def chat(body: ChatIn):
@@ -496,6 +545,9 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                     search = ""
             except LLMError as e:
                 log.warning("Could not check whether this needs the web: %s", e)
+        links: list[dict] = []
+        if body.chat_only and not (forget or files or found):
+            message, links = await from_web(body.message, message, past, cfg.user_name)
         plain_message = message + (CANT_LOOK_UP.format(user=cfg.user_name) if search else "")
         if search:
             message += LOOK_UP.format(user=cfg.user_name, search=search.replace('"', "'"), today=f"{_dt.date.today():%A, %d %B %Y}")
@@ -526,6 +578,12 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                         message + APP_NOT_USED.format(user=cfg.user_name, app=wanted, language=language),
                         system_prompt(True, facts), history)
                     claimed = missing(result)
+                elif not wanted and result.status == "completed" and only_announced(body.message, parse_reply(result.output)[0]):
+                    again = await run_in_threadpool(
+                        app.state.hermes.start, message + NOT_WRITTEN.format(user=cfg.user_name, language=language),
+                        system_prompt(True, facts), history)
+                    if again.status == "completed" and len(again.output) > len(result.output):
+                        result = again
                 elif search and result.status == "completed" and result.tools is not None and "web_search" not in result.tools:
                     log.warning("Loji answered without searching for %r. Asking once more.", search)
                     again = await run_in_threadpool(
@@ -567,7 +625,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         messages = [{"role": "system", "content": system}, *history,
                     {"role": "user", "content": message}]
         try:
-            result = await run_in_threadpool(app.state.llm.chat, messages)
+            result = await ask_model(messages, body.message, cfg.user_name, language)
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
@@ -579,7 +637,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id,
-                       sources=sources)
+                       sources=sources, links=links)
 
     @app.get("/pending")
     def pending(session_id: str = "default"):

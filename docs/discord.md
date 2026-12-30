@@ -1,8 +1,9 @@
 # Discord bot
 
-`python -m clients.discord` connects Loji to Discord. It is **chat only**: from Discord she never uses tools, so no
-internet search, no PC status, no apps and no Approve buttons, whoever asks. The core enforces this
+`python -m clients.discord` connects Loji to Discord. She can **chat and search the web** there, for you and for friends.
+She can't use this PC from Discord: no PC status, no apps and no Approve buttons, whoever asks. The core enforces this
 (`chat_only` and `public` in `POST /chat`). For control, use the chat window or Telegram.
+Web search follows the internet switch in the control window ([web.md](web.md)). Long replies are sent as several messages.
 
 | Who | Where | What they get |
 |---|---|---|

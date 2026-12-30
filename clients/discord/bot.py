@@ -1,4 +1,4 @@
-"""Loji Discord bot. Chat only: she can't use the PC, apps or the internet from here, whoever asks.
+"""Loji Discord bot. Chat and web search only: she can't use the PC or its apps from here, whoever asks.
 
 - Direct messages: only the accounts in DISCORD_OWNER_IDS are answered. Both share one private chat.
 - In a server: she answers whoever @mentions her or replies to her. Accounts are told apart by user ID, never by
@@ -230,7 +230,10 @@ class LojiChat:
             await self.speak(m, core, reply)
 
     def with_emoji(self, r: dict, reply: str) -> str:
-        return (f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} " if self.s.show_emotion else "") + reply
+        emoji = f"{EMOJI.get(r.get('emotion', ''), EMOJI['neutral'])} " if self.s.show_emotion else ""
+        links = " · ".join(f"[{p['title']}](<{p['url'].replace('(', '%28').replace(')', '%29')}>)" 
+                           for p in [p for p in r.get("links") or [] if len(p["url"]) <= 300][:3])
+        return emoji + reply + (f"\n-# Pages I read: {links}" if links else "")
 
     async def on_command(self, itx: discord.Interaction, text: str, file: discord.Attachment | None = None) -> None:
         """/loji, which her owners can use in places she isn't a member of."""
@@ -376,7 +379,7 @@ async def run_forever(settings: Settings) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="Loji Discord bot (chat only)")
+    ap = argparse.ArgumentParser(description="Loji Discord bot (chat and web search)")
     ap.add_argument("--config", help="config.yaml path (default: repo config.yaml)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args(argv)

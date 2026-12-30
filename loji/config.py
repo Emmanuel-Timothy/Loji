@@ -32,6 +32,7 @@ class Config:
     agent_look_up: bool = True
     hermes_url: str = "http://127.0.0.1:8642"
     hermes_api_key: str = ""
+    tavily_api_key: str = ""
     agent_timeout_seconds: float = 300
     agent_poll_seconds: float = 1.0
     vision_model: str = "qwen3-vl:4b-instruct"
@@ -98,6 +99,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         agent_look_up=bool(a.get("look_up_news", True)),
         hermes_url=a.get("hermes_url", "http://127.0.0.1:8642"),
         hermes_api_key=os.getenv("HERMES_API_KEY", ""),
+        tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         agent_timeout_seconds=float(a.get("timeout_seconds", 300)),
         agent_poll_seconds=float(a.get("poll_seconds", 1.0)),
         vision_model=str(att.get("vision_model") or ""),

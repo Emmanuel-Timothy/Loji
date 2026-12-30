@@ -16,7 +16,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: Core and app tests
-        run: python -m pytest -q tests/test_core.py tests/test_agent.py tests/test_apps.py tests/test_guests.py tests/test_discord.py tests/test_attachments.py
+        run: python -m pytest -q tests/test_core.py tests/test_agent.py tests/test_apps.py tests/test_guests.py tests/test_discord.py tests/test_long_and_web_chat.py tests/test_attachments.py
       - name: Security checks, with a real checkup of this machine
         if: always()
         env:
