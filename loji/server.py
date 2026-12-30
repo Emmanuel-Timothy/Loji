@@ -28,7 +28,7 @@ from .hermes import HermesClient, HermesError, HermesUnavailable, RunResult
 from .library import Library, LibraryError, Passage, asks_library, worth_searching
 from .llm import LLMError, LLMReply, OllamaClient, VisionMissing
 from .memory import FORGOT, FROM_MEMORY, NOT_FORGOTTEN, Memory, asks_to_forget
-from .persona import (ABOUT_OWNER, ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
+from .persona import (ABOUT_OWNER, GRAVE, LONG, is_grave, ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DONE, APP_NOT_USED, ATTACHMENTS_PROMPT, CHAT_ONLY_PROMPT, CHECKUP_ADVICE, EMOTIONS, LESSON_REMINDER,
                       CANT_LOOK_UP, LIBRARY_NOTHING, LIBRARY_NOTHING_WEB, LIBRARY_OFF, LIBRARY_PROMPT, LIBRARY_REMINDER, LOOK_UP,
                       NOT_LOOKED_UP, NOT_WRITTEN, WEB_REMINDER, WEB_RESULTS, WEB_WHAT, only_announced,
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
@@ -461,7 +461,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         about_owner = body.guest and (cfg.user_name.lower() in body.message.lower() or ABOUT_HIM_RE.search(body.message))
         message += PUBLIC_REMINDER.format(
             who=f"{speaker}, a guest, not {cfg.user_name}" if body.guest else cfg.user_name, language=language,
-            tone=tone([body.message], cfg.persona_name, speaker, cfg.user_name)
+            tone=(GRAVE if links and is_grave(body.message) else tone([body.message], cfg.persona_name, speaker, cfg.user_name))
             + (ABOUT_OWNER.format(user=cfg.user_name, who=speaker).rstrip(".") if about_owner else ""))
         system = (build_system_prompt(cfg.persona_name, cfg.user_name, voice=all_installed(cfg.voice_dir))
                   + CHAT_ONLY_PROMPT.format(user=cfg.user_name) + PUBLIC_PROMPT.format(user=cfg.user_name))
@@ -597,6 +597,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             if fixed:
                 store_user_message()
                 return say(body.session_id, fixed, "flustered", used_tools=False)
+        if (links or search) and how in (PLAYFUL, LONG) and is_grave(body.message):
+            how = GRAVE
         plain_message = message + (CANT_LOOK_UP.format(user=cfg.user_name) if search else "")
         if search:
             message += LOOK_UP.format(user=cfg.user_name, search=search.replace('"', "'"), today=f"{_dt.date.today():%A, %d %B %Y}")
