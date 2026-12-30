@@ -189,6 +189,19 @@ def was_done(message: str, tools: set[str]) -> bool:
     return bool(tools & {"type_text", "click", "press_key"} if WRITE_IN_APP.search(message) else tools)
 
 
+_PLEASE = (r"^\W*(?:(?:hey|hi|hai|halo|ok|okay|loji|please|pls|can you|could you|can u|will you|just|now|tolong|coba|bisa|dong|"
+           r"请|帮我|你能|能不能|可以|给我)[\s,!.]*)*")
+_CONTROL_RE = re.compile(_PLEASE + r"(?:(?:open|launch|close|quit|start|run|restart|reboot|shut ?down|turn (?:off|on)|lock|"
+                         r"buka\w*|tutup\w*|jalankan|jalanin|matikan|matiin|nyalakan|nyalain|kunci)\b|打开|启动|关闭|关掉|关机|重启|锁)", re.IGNORECASE)
+_ON_PC_RE = re.compile(r"\b(?:pc|computer|laptop|komputer|desktop|apps?|aplikasi|browser|chrome|firefox|edge|spotify|steam|discord|"
+                       r"vs ?code|word|excel|task manager|file explorer|terminal|powershell|cmd)(?:ku|mu|nya)?\b|电脑|笔记本|记事本|浏览器|应用|关机|重启", re.IGNORECASE)
+
+
+def wants_pc_control(message: str, path: Path = APPS_FILE) -> bool:
+    """A request to open, close or switch off something on the PC, for chats that can't do any of it."""
+    return len(message) <= 200 and bool(_CONTROL_RE.search(message) and (_ON_PC_RE.search(message) or asks_for_app(message, path)))
+
+
 def asks_for_app(message: str, path: Path = APPS_FILE) -> str | None:
     """The listed app this message wants something done in, if it names one."""
     if not DO_IN_APP.search(message):

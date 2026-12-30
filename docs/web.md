@@ -16,6 +16,7 @@ The model only reads the results, and the pages it was given are linked under th
 - The internet switch turns this off as well.
 - The search service is [Tavily](https://docs.tavily.com/documentation/keyless), without an account. It is limited; if
   she often says she can't check, make a free key and put it in `.env` as `TAVILY_API_KEY`.
+- When a search fails, the core says so itself ("too many searches just now"), so she can't make up an answer or an excuse.
 - Only words from that chat are sent, never saved facts.
 - Test it with the real model: `python -m evals.discord_test`.
 

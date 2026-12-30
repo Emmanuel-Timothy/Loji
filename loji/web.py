@@ -77,7 +77,9 @@ RESULTS, CHARS = 5, 1300        # how many results, and how much of each: about 
 
 
 class WebError(RuntimeError):
-    pass
+    def __init__(self, text: str, limit: bool = False):
+        super().__init__(text)
+        self.limit = limit      # too many searches, so trying later helps
 
 
 @dataclass
@@ -122,7 +124,9 @@ class WebSearch:
         except (httpx.HTTPError, ValueError) as e:
             raise WebError(f"web search failed: {type(e).__name__}") from None
         if r.status_code != 200:
-            raise WebError(f"web search answered {r.status_code}: {str(data)[:200]}".replace(self.key or "\0", "<key>"))
+            wait = r.headers.get("Retry-After")
+            raise WebError(f"web search answered {r.status_code}{f' (try again in {wait} s)' if wait else ''}: {str(data)[:200]}"
+                           .replace(self.key or "\0", "<key>"), limit=r.status_code in (429, 432, 433))
         pages = []
         for p in data.get("results") or []:
             url, text = str(p.get("url") or ""), " ".join(str(p.get("content") or "").split())

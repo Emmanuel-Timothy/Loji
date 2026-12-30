@@ -135,14 +135,45 @@ def test_news_is_searched_without_asking_and_chat_is_not(tmp_path):
     assert not web.asked
 
 
-@pytest.mark.parametrize("on, web", [(False, Web()), (True, Web(429, {"detail": {"error": "slow down"}})), (True, Web(200, {"results": []}))])
-def test_no_results_means_saying_so(tmp_path, on, web):
-    model = Model("I couldn't check.", search="Pax Silica")
+@pytest.mark.parametrize("where", DISCORD)
+@pytest.mark.parametrize("on, web, says", [(False, Web(), "switched off"), (True, Web(429, {"detail": {"error": "slow down"}}), "too many"),
+                                           (True, Web(500, {}), "can't reach"), (True, Web(200, {"results": []}), "found nothing")])
+def test_a_failed_search_is_told_by_the_core_not_the_model(tmp_path, where, on, web, says):
+    """qwen3:8b made up excuses here ("I'm busy fixing a bug")."""
+    web.asked.clear()
+    model = Model("I'm busy fixing a bug.", search="Pax Silica")
     with core(tmp_path, model, web, on=on) as c:
-        r = c.post("/chat", json={"message": "google it", **DISCORD[0]})
-    assert r.status_code == 200 and r.json()["links"] == [] and bool(web.asked) is on
-    note = model.chats[0][-1]["content"]
-    assert "Say that honestly" in note or "found nothing" in note
+        r = c.post("/chat", json={"message": "google it", **where}).json()
+        session = ("public:" if where.get("public") else "") + "default"
+        kept = [m["content"] for m in c.app.state.store.recent_messages(session, 5)]
+    assert says in r["reply"] and "Pax Silica" in r["reply"] and r["links"] == [] and bool(web.asked) is on
+    assert not model.chats and len(kept) == 2 and kept[1] == r["reply"]
+
+
+def test_a_failed_search_is_told_in_the_right_language(tmp_path):
+    for n, (text, says) in enumerate({"cari di internet dong, kurs dolar hari ini": "terlalu banyak", "帮我上网查一下美元汇率": "搜索"}.items()):
+        with core(tmp_path / str(n), Model(search="kurs"), Web(429, {})) as c:
+            assert says in c.post("/chat", json={"message": text, **DISCORD[1]}).json()["reply"]
+
+
+# -- nothing on the PC from Discord -----------------------------------------------------
+@pytest.mark.parametrize("where", DISCORD)
+@pytest.mark.parametrize("text", ["open notepad on my pc", "Loji, can you open Notepad?", "please shut down my computer", "tolong buka notepad dong",
+                                  "matikan laptopku", "打开记事本", "hey loji close notepad"])
+def test_she_never_claims_to_have_opened_something(tmp_path, where, text):
+    """qwen3:8b said "Notepad's open!" although nothing could open it."""
+    model = Model("Notepad's open!")
+    with core(tmp_path, model) as c:
+        r = c.post("/chat", json={"message": text, **where}).json()
+    assert "open!" not in r["reply"] and not model.chats and r["used_tools"] is False
+
+
+@pytest.mark.parametrize("text", ["how do I open notepad?", "I open notepad every day", "open the door in the story", "write a story about notepad",
+                                  "start the story", "my laptop is slow", "close your eyes"])
+def test_other_messages_still_go_to_the_model(tmp_path, text):
+    model = Model(STORY)
+    with core(tmp_path, model) as c:
+        assert c.post("/chat", json={"message": text, **DISCORD[1]}).json()["reply"] == STORY.strip()
 
 
 def test_search_words_never_contain_saved_facts(tmp_path):

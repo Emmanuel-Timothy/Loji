@@ -8,6 +8,7 @@ catch a story that isn't there, a search that didn't happen, and small talk that
 """
 from __future__ import annotations
 
+import logging
 import sys
 import tempfile
 import time
@@ -41,6 +42,7 @@ CASES = [
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.WARNING)
     sys.stdout.reconfigure(encoding="utf-8")
     groups = sys.argv[1:] or ["story", "long", "web", "small"]
     wrong = 0
@@ -64,7 +66,7 @@ def main() -> None:
                     reply = d.get("reply", r.text)
                     print(f"[{group}] {who.get('guest', 'Timothy')}: {message}\n{reply}\n  links: {[p['title'] for p in d.get('links', [])]}  ({took:.0f} s)")
                 ok = {"story": len(reply) > 150, "long": len(reply) > 300, "web": bool(d.get("links")),
-                      "small": len(reply) < 400 and not d.get("links")}[group]
+                      "small": len(reply) < 400 and not d.get("links") and "open!" not in reply}[group]
                 wrong += not ok
                 print(f"  {'ok' if ok else 'LOOK AT THIS'}\n", flush=True)
     print(f"{wrong} to look at.")
