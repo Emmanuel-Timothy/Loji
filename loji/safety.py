@@ -757,3 +757,14 @@ _WHY = re.compile(r"\W*(?:(?:but|and|tapi|terus|lalu) )?(?:why|how come|kenapa|m
 def asks_why(message: str) -> bool:
     """"Why is it dangerous?" about the report above, which needs an answer and not the same report again."""
     return len(message) <= 200 and bool(_WHY.match(message))
+
+
+_FIREWALL_OFF = re.compile(
+    r"\b(?:turn(?:ing)? off|switch(?:ing)? off|disabl(?:e|ing)|matikan|mematikan|nonaktifkan)\b[^.\n]{0,60}\bfirewall|\bturn (?:the |your )?(?:windows )?firewall off\b"
+    r"|(?:关闭|关掉|禁用)[^。\n]{0,30}防火墙|把[^。\n]{0,10}防火墙[^。\n]{0,6}(?:关|禁用)", re.IGNORECASE)
+
+
+def firewall_off(text: str) -> bool:
+    """She wrote "turn off firewall port 3306" where the report means one rule. He could turn off the whole firewall."""
+    return any(_FIREWALL_OFF.search(s) and not re.search(r"\brules?\b|\baturan|规则", s, re.IGNORECASE) and not _NEGATED.search(s)
+               for s in _SENTENCE.findall(text))
