@@ -192,9 +192,11 @@ def test_asked_in_indonesian(text, tmp_path, monkeypatch):
     ("Matikan firewall port 3306 dan 33060 jika hanya PC ini yang pakai.", True), ("Turn off the firewall for port 3306.", True),
     ("matikan port 3306 dan 33060 di firewall", True), ("关闭防火墙的端口。", True),
     ('Matikan aturan firewall "Port 3306".', False), ("Turn off the firewall rule.", False), ('关闭防火墙规则 "Port 3306"。', False),
-    ("Never turn off the firewall.", False), ("The firewall is off, turn it on.", False), ("防火墙已关闭，请打开。", False)])
+    ("Never turn off the firewall.", False),
+    ('Turn the rules off in Windows Firewall under "Outbound Rules".', True), ('beri aku akses admin untuk matikan aturan firewall "Port 3306"', True),
+    ("Open Inbound Rules and disable the rule.", False), ("The firewall is off, turn it on.", False), ("防火墙已关闭，请打开。", False)])
 def test_the_firewall_stays_on(text, bad):
-    assert safety.firewall_off(text) is bad
+    assert safety.wrong_advice(text) is bad
 
 
 def test_wrong_advice_is_replaced(tmp_path, monkeypatch):

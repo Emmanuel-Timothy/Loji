@@ -282,7 +282,7 @@ def judge(facts: dict[str, dict | None], today: _dt.date | None = None) -> tuple
                 quoted = " and ".join(f'"{n}"' for n in dict.fromkeys(names))
                 own = not any(n.startswith("@") for n in names)      # Windows's own rules have no readable name here
                 add(SUSPICIOUS, f"Other devices on your network can reach {what} ({where}). If only this PC uses it, turn "
-                                + (f"off the firewall rule{'s' if len(set(names)) > 1 else ''} {quoted}." if own else "it off in Windows."))
+                                + (f"off the firewall rule{'s' if len(set(names)) > 1 else ''} {quoted} in Windows Defender Firewall, Advanced settings, Inbound Rules." if own else "it off in Windows."))
             else:
                 add(SUSPICIOUS, f"{what[0].upper() + what[1:]} listens to your network ({where}). I couldn't tell if the firewall blocks it.")
         for programs, meaning in ((opened, "Other devices on your network can also reach"), (blocked, "Listening, but I found no firewall rule that lets others in"),

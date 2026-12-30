@@ -290,6 +290,7 @@ ADVICE = {2: "It looks dangerous, so be clear and serious: don't open it, don't 
           0: "No warning signs is not proof: say that nothing stood out, and never call it safe."}
 CHECKUP_ADVICE = ("Talk only about the FIRST warning in the report, because that is the most important one: why it matters and what to do. "
                   "Write no port numbers, the report has them. If it names a firewall rule, only that rule gets turned off, never the firewall. "
+                  "You can't change anything on the PC, so never ask for access. "
                   "Don't mention the other warnings, just say the rest is below. If there are no warnings, say nothing urgent came up, but never "
                   "promise the PC is safe.")
 # On the newest message when her last reply had a report: left alone, the model reordered it and waved a warning away.

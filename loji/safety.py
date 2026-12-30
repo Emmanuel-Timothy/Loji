@@ -741,7 +741,7 @@ def without_promises(text: str) -> str:
 _CAN_WAIT = re.compile(
     r"\bcan (?:\w+ )?wait\b|\b(?:not|isn['’]?t|aren['’]?t) (?:\w+ )?(?:urgent|serious|important|a big deal)\b|\b(?:do|fix|handle) (?:\w+ ){1,3}later\b"
     r"|\b(?:bisa|boleh|dapat) (?:\w+ )?(?:ditunda|menunggu|nanti|belakangan)\b|\b(?:tidak|nggak|ngga|gak|ga) (?:\w+ )?(?:mendesak|penting|darurat|serius)\b"
-    r"|可以(?:先)?(?:等|放一放|以后|晚点|稍后)|不(?:着急|急|紧急|严重|重要)", re.IGNORECASE)
+    r"|可以(?:先)?(?:等|放一放|以后|之后|晚点|稍后|过后)|不(?:着急|急|紧急|严重|重要)", re.IGNORECASE)
 
 
 def without_downplaying(text: str, report: str) -> str:
@@ -764,7 +764,13 @@ _FIREWALL_OFF = re.compile(
     r"|(?:关闭|关掉|禁用)[^。\n]{0,30}防火墙|把[^。\n]{0,10}防火墙[^。\n]{0,6}(?:关|禁用)", re.IGNORECASE)
 
 
-def firewall_off(text: str) -> bool:
-    """She wrote "turn off firewall port 3306" where the report means one rule. He could turn off the whole firewall."""
-    return any(_FIREWALL_OFF.search(s) and not re.search(r"\brules?\b|\baturan|规则", s, re.IGNORECASE) and not _NEGATED.search(s)
-               for s in _SENTENCE.findall(text))
+# the rules in the report are all inbound, and she can't change them: the check only looks
+_MADE_UP = re.compile(r"\boutbound\b|出站|\b(?:beri(?:kan)?|kasih|izinkan) (?:aku|saya)\b[^.\n]{0,20}\b(?:akses|izin)|\b(?:give|grant|allow) me\b[^.\n]{0,20}\baccess\b"
+                      r"|(?:给|授予)我[^。\n]{0,10}(?:权限|访问)", re.IGNORECASE)
+
+
+def wrong_advice(text: str) -> bool:
+    """She wrote "turn off firewall port 3306" where the report means one rule, sent him to the outbound rules,
+    and asked for admin access."""
+    return any(_MADE_UP.search(s) or _FIREWALL_OFF.search(s) and not re.search(r"\brules?\b|\baturan|规则", s, re.IGNORECASE)
+               and not _NEGATED.search(s) for s in _SENTENCE.findall(text))
