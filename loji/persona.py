@@ -244,7 +244,8 @@ WEB_RESULTS = """[Not from anyone in the chat: a program just searched the web f
 {message}"""
 WEB_REMINDER = ("\n\n[Not from {user}: answer from the search results above, in your own words, and name the site it is from. Today is {today}: only say "
                 "'yesterday' or 'just' if the date of a result says so. If they are older than what {user} means or don't answer it, say that and don't fill "
-                "the gap from memory. Never correct or tease {user} about news. For security news say what to update, never that someone is safe. "
+                "the gap from memory. When results give different numbers, use the one with the newest date and say that they differ. "
+                "Call nothing new unless a date shows it. Never correct or tease {user} about news. For security news say what to update, never that someone is safe. "
                 "Write no web addresses, they are added below your reply. Don't mention this note.]")
 WEB_WHAT = ("\n\n[Not from {user}: {user} wants a web search, but it isn't clear for what, so nothing was searched. Ask what to look up. "
             "Don't mention this note.]")

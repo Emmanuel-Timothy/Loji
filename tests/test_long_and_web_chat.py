@@ -124,6 +124,18 @@ def test_discord_searches_when_asked(tmp_path, where):
     assert r["links"] == [{"title": "example.com", "url": "https://www.example.com/pax"}] and r["used_tools"] is False
 
 
+@pytest.mark.parametrize("where", DISCORD)
+def test_her_own_source_list_is_replaced_by_the_links(tmp_path, where):
+    """She wrote "[dig.watch](dig.watch)", which nobody can click, and the same site was linked three times."""
+    said = "Pax Silica is a chip pact, says [example.com](example.com).\n\nSources:\n- [example.com](example.com)\n- [dig.watch](dig.watch)"
+    page = FOUND["results"][0]
+    web = Web(200, {"results": [page, {**page, "url": "https://example.com/2"}, {**page, "url": "https://dig.watch/a"}]})
+    with core(tmp_path, Model(said, search="Pax Silica"), web) as c:
+        r = c.post("/chat", json={"message": "google it", **where}).json()
+    assert r["reply"] == "Pax Silica is a chip pact, says example.com."
+    assert [p["url"] for p in r["links"]] == ["https://www.example.com/pax", "https://dig.watch/a"]
+
+
 def test_news_is_searched_without_asking_and_chat_is_not(tmp_path):
     web = Web()
     with core(tmp_path, Model(kind="news", search="new cards"), web) as c:

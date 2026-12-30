@@ -138,5 +138,13 @@ class WebSearch:
         self.http.close()
 
 
+_SOURCE_LIST_RE = re.compile(r"\n+[*_#\s]*(?:sources?|references?|sumber|links?|来源|参考)[*_\s]*[:：][*_]*\s*\n(?:\s*(?:[-*•]|\d+\.)[^\n]*(?:\n|$))+\s*$", re.IGNORECASE)
+
+
+def without_own_links(text: str) -> str:
+    """Her replies without the source list and links she typed herself: those lead nowhere, the real ones go below."""
+    return re.sub(r"\[([^\]\n]+)\]\([^)\s]*\)", r"\1", _SOURCE_LIST_RE.sub("", text)).strip() or text
+
+
 def render_pages(pages: list[Page]) -> str:
     return "\n\n".join(f"{n}. {p.title} ({p.site}{', ' + p.date if p.date else ''})\n{p.text}" for n, p in enumerate(pages, 1))

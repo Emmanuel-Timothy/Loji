@@ -39,7 +39,7 @@ from .phrases import mandarin_lesson
 from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
                      without_downplaying, without_promises, without_wrong_numbers, worth_showing)
 from .switches import read_tools_switch
-from .web import (NEWS, WebError, WebSearch, asks_to_search, render_pages, search_words, what_to_search,
+from .web import (NEWS, WebError, WebSearch, asks_to_search, render_pages, search_words, what_to_search, without_own_links,
                   worth_checking)
 from .voice.engine import VoiceEngine
 from .voice.models import Installer, VoiceError, all_installed
@@ -420,7 +420,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         if not pages:
             return no_search("nothing")
         return (WEB_RESULTS.format(search=shown, results=render_pages(pages), message=message)
-                + WEB_REMINDER.format(user=user, today=today)), [{"title": p.site, "url": p.url} for p in pages], ""
+                + WEB_REMINDER.format(user=user, today=today)), [{"title": s, "url": u} for s, u in {p.site: p.url for p in reversed(pages)}.items()][::-1], ""
 
     async def ask_model(messages: list[dict], asked: str, user: str, language: str) -> LLMReply:
         """One more try when a story was asked for and only announced."""
@@ -472,6 +472,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
         text = without_name_label(text, cfg.persona_name)
+        if links:
+            text = without_own_links(text)
         if talks_like_an_assistant(body.message, text):
             text = without_stock_lines(text) or text
         mid = store.add_message(session_id, "user", said)
@@ -676,6 +678,8 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         if playful and not reading and talks_like_an_assistant(body.message, text):
             text = without_stock_lines(text) or text
         text = honest(text, body.message, last_reply)
+        if links:
+            text = without_own_links(text)
         store_user_message()
         msg_id = store.add_message(body.session_id, "assistant", text or "...", emotion, result.reasoning)
         return ChatOut(reply=text or "...", emotion=emotion, session_id=body.session_id, message_id=msg_id,
