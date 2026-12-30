@@ -69,7 +69,7 @@ def test_whole_reports():
                     hosts__entries=[("203.0.113.9", "a.example"), ("203.0.113.9", "b.example")], windows__bitlocker=0)
     report = render_checkup(*judge(facts, DAY), "Indonesian")
     assert ('Perangkat lain di jaringanmu bisa mengakses database MySQL (port 3306 dan 33060). Kalau hanya PC ini yang memakainya, '
-            'matikan aturan firewall "Port 3306" dan "Port 33060".') in report
+            'matikan aturan firewall "Port 3306" dan "Port 33060" di Windows Defender Firewall, Advanced settings, Inbound Rules.') in report
     assert "2 nama situs, misalnya a[.]example, ke 203[.]0[.]113[.]9" in report and "17 hari yang lalu" in report and "enkripsi drive" in report
     assert "端口 3306 和 33060" in render_checkup(*judge(facts, DAY), "Chinese")
     link = check_text("https://bca-verifikasi.top/masuk")

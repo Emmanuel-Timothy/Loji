@@ -36,8 +36,8 @@ from .persona import (ABOUT_OWNER, ADVICE, AFTER_NO_CHECK, AFTER_REPORT, APP_DON
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
                       without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
-from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, firewall_off, first_warning, has_report, own_words, render_reports,
-                     without_downplaying, without_promises, without_wrong_numbers, worth_showing)
+from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, first_warning, has_report, own_words, render_reports,
+                     without_downplaying, without_promises, without_wrong_numbers, worth_showing, wrong_advice)
 from .switches import read_tools_switch
 from .web import (NEWS, WebError, WebSearch, asks_to_search, render_pages, search_words, what_to_search, without_own_links,
                   worth_checking)
@@ -263,7 +263,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         real = own_words(text)
         if last_reply and has_report(last_reply) and real:
             kept = without_wrong_numbers(real, last_reply + (message or ""), ports_only=True)
-            kept = "" if kept != real or firewall_off(kept) else without_downplaying(kept, last_reply)
+            kept = "" if kept != real or wrong_advice(kept) else without_downplaying(kept, last_reply)
             real = text = kept or first_warning(last_reply) or real
         if real == text.strip():
             return text
@@ -550,7 +550,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
                     text, emotion = parse_reply(result.content)
                     text = without_promises(text)
                     right = without_wrong_numbers(text, report + body.message)
-                    if advice == CHECKUP_ADVICE and (right != text or firewall_off(text)):
+                    if advice == CHECKUP_ADVICE and (right != text or wrong_advice(text)):
                         right = ""        # what is left makes no sense alone, and the report says it right
                     text = without_downplaying(right, report)
                 except LLMError as e:

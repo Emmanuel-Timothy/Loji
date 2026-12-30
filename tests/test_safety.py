@@ -257,7 +257,7 @@ def test_nothing_on_discord(tmp_path, monkeypatch):
 
 def test_the_rest_can_not_wait():
     warned, fine = "🔎 PC checkup: x\n⚠️ one\n⚠️ two", "🔎 PC checkup: x\n• one"
-    for s in ("The rest can wait.", "Yang lain bisa ditunda, tapi hati-hati.", "其他的可以等。", "The others aren't urgent."):
+    for s in ("The rest can wait.", "Yang lain bisa ditunda, tapi hati-hati.", "其他的可以等。", "其他问题可以之后处理。", "The others aren't urgent."):
         assert safety.without_downplaying("Fix one first. " + s, warned) == "Fix one first."
         assert s in safety.without_downplaying(s, fine)
     assert safety.without_downplaying("This can't wait. Jangan ditunda.", warned) == "This can't wait. Jangan ditunda."
