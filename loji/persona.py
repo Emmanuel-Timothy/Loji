@@ -514,6 +514,13 @@ def without_name_label(text: str, name: str) -> str:
     return re.sub(rf"^\s*(?:\[{re.escape(name)}\]\s*[:：]?|{re.escape(name)}\s*[:：])\s*", "", text)
 
 
+def without_echo(text: str, label: str, message: str) -> str:
+    """Without the labelled question she sometimes repeats first ("[guest Budi]: any news?")."""
+    asked = r"\s+".join(re.escape(w) for w in message.split())
+    label = rf"\[(?:{re.escape(label)}|{re.escape(label.removeprefix('guest '))})\]\s*[:：]?\s*"
+    return re.sub(rf"^\s*{label}(?:{asked}\s*)?", "", text) or text
+
+
 def _emotion_list() -> str:
     return ", ".join(f"{e} ({h})" if h else e for e, h in EMOTION_HINTS.items())
 

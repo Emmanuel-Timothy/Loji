@@ -34,7 +34,7 @@ from .persona import (ABOUT_OWNER, GRAVE, LONG, is_grave, ADVICE, AFTER_NO_CHECK
                       NO_MESSAGE, NOT_HERSELF, PLAYFUL, PUBLIC_PROMPT, PUBLIC_REMINDER, REPORT_REMINDER, SECURITY_PROMPT, SPOKEN_REMINDER, TONE_REMINDER,
                       TOOLS_REMINDER, asks_what_she_is, attachments_reminder, build_system_prompt, guest_name,
                       parse_reply, reply_language, said_by, says_nothing, talks_like_an_assistant, tone, without_disclaimer,
-                      without_name_label, without_stock_lines)
+                      without_echo, without_name_label, without_stock_lines)
 from .phrases import mandarin_lesson
 from .safety import (DANGER, Report, asks_if_safe, asks_why, check_file, check_message, find_links, firewall_off, first_warning, has_report, own_words, render_reports,
                      without_downplaying, without_promises, without_wrong_numbers, worth_showing)
@@ -472,7 +472,7 @@ def create_app(cfg: Config | None = None, llm: OllamaClient | None = None,
         except LLMError as e:
             raise HTTPException(502, str(e))
         text, emotion = parse_reply(result.content)
-        text = without_name_label(text, cfg.persona_name)
+        text = without_name_label(without_echo(text, label, body.message), cfg.persona_name)
         if links:
             text = without_own_links(text)
         if talks_like_an_assistant(body.message, text):
