@@ -33,6 +33,8 @@ def test_chat_only_never_uses_tools(tmp_path):
     with tools_client(tmp_path, calls) as c:
         c.post("/facts", json={"fact": "Likes CTFs"})
         r = c.post("/chat", json={"message": "open notepad", "chat_only": True, "use_tools": True})
+        assert r.status_code == 200 and r.json()["used_tools"] is False and "only chat here" in r.json()["reply"]
+        r = c.post("/chat", json={"message": "put the volume at 20 percent", "chat_only": True, "use_tools": True})
         assert r.status_code == 200 and r.json()["used_tools"] is False
         system = calls[-1]["messages"][0]["content"]
         assert "only chat here" in system
