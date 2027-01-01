@@ -76,6 +76,7 @@ def shop(monkeypatch):
     """A fake GitHub with two small models. shop.cut = drop the connection after this many bytes."""
     import os
     files = {"a.tar.bz2": _archive({"m.onnx": os.urandom(3000), "sub/x": b"1", "big.onnx": b"no"}), "v.onnx": b"vad"}
+    monkeypatch.setattr(models, "HANDSFREE", {})
     monkeypatch.setattr(models, "MODELS", {
         "main": Model("Main", "https://h/a.tar.bz2", ("m.onnx",), keep=("m.onnx", "x")),
         "vad": Model("Vad", "https://h/v.onnx", ("v.onnx",))})
@@ -105,7 +106,7 @@ def test_install_resumes_and_keeps_only_what_is_needed(tmp_path, shop):
     inst.start()
     inst._thread.join(5)
     assert shop.ranges == [None, "bytes=1000-", None]
-    assert inst.status() == {"installed": True, "installing": False, "progress": "", "error": ""}
+    assert inst.status() == {"installed": True, "handsfree": True, "installing": False, "progress": "", "error": ""}
     assert sorted(p.name for p in (tmp_path / "a").rglob("*")) == ["m.onnx", "sub", "x"]
     assert not list(tmp_path.glob("*.part")) and not list(tmp_path.glob("*.tmp"))
 
