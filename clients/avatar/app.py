@@ -18,6 +18,7 @@ import io
 import json
 import os
 import queue
+import re
 import threading
 import time
 import tkinter as tk
@@ -32,7 +33,7 @@ from loji.voice import read_voice_switch, write_voice_switch
 from loji.voice.models import model_dir
 
 from .client import CoreError, LojiClient
-from .handsfree import READ_ALOUD, HandsFree, chime, is_stop, read_json, write_json
+from .handsfree import READ_ALOUD, HandsFree, after_name, chime, is_stop, read_json, write_json
 from .expressions import EXPRESSIONS, STATES
 from .renderers import RENDERERS, STYLES, make_renderer
 from .voice import Ears, Speaker, encode_wav
@@ -59,7 +60,7 @@ class Settings:
     sleep_after_minutes: float = 5.0
     chars_per_second: float = 45.0
     wake_threshold: float = 0.25    # hands-free: lower = hears "Loji" more easily, but also by mistake
-    voice_match: float = 0.45       # hands-free: how alike a voice must be to yours (0 to 1)
+    voice_match: float = 0.5        # hands-free: how alike a voice must be to yours (0 to 1)
     token: str = ""
 
 
@@ -146,6 +147,7 @@ class AvatarApp:
         self.hands_wanted = read_json(self.hands_file).get("on") is True
         self.hands_ready = False                # its two models are there
         self.offer_handsfree = False            # the download was asked for by the hands-free button
+        self.checking = False                   # something overheard is being checked for her name
         self.lesson: list | None = None         # recordings while she learns your voice
         self.hands = HandsFree(data_dir / "voice", data_dir, self.speaker,
                                lambda kind, value: self.results.put((lambda v: self._on_hands(kind, v), value)),
@@ -486,7 +488,10 @@ class AvatarApp:
                              lambda e: self._stop_listening(str(e)))
 
     def _on_words(self, text: str) -> None:
+        text = re.sub(r"^\W*[\[(][^\])]*[\])]\W*$", "", text)     # Whisper's "[BLANK_AUDIO]" isn't something you said
         self._stop_listening("" if text else "I couldn't make out any words.")
+        if self.hands.active:                   # "Loji, stop": the name isn't part of the question
+            text = after_name(text) or text
         if text and not (self.hands.active and is_stop(text)):
             self._send_text(text)
 
@@ -540,7 +545,7 @@ class AvatarApp:
         self._show_hands()
         if tell:
             self._sys('Hands-free is on. Say "Loji" and what you want, and talk over me any time. '
-                      "The microphone stays open, but nothing is saved."
+                      "The microphone stays open, but nothing leaves this PC or is saved."
                       + ("" if self.hands.knows_me else " Press Anyone's voice to make me listen only to you."))
 
     def _stop_hands(self) -> None:
@@ -567,6 +572,11 @@ class AvatarApp:
             wav = encode_wav(value)
             self._background(lambda: self.client.voice_listen(wav), self._on_maybe_stop,
                              lambda _e: self.hands.tell("resume"))
+        elif kind == "overheard":
+            if not self.checking:               # one at a time: nobody needs yesterday's small talk checked
+                self.checking = True
+                wav = encode_wav(value)
+                self._background(lambda: self.client.voice_listen(wav), self._on_overheard, lambda _e: self._on_overheard(""))
         elif self.talk_btn.cget("text") != "Done":
             return                              # cancelled in the meantime
         elif kind == "ready":
@@ -577,6 +587,18 @@ class AvatarApp:
             self._stop_listening("I didn't hear anything.")
         elif kind == "stranger":
             self._stop_listening("That didn't sound like you, so I ignored it.")
+
+    def _on_overheard(self, text: str) -> None:
+        """Anything that doesn't start with her name is forgotten right here."""
+        self.checking = False
+        rest = after_name(text)
+        if rest is None or not self.hands.active or self.speaker.active or not self._may_listen():
+            return
+        if any(c.isalnum() for c in rest):
+            self._activity()
+            self._on_words(rest)
+        else:
+            self.hands.tell("wake")
 
     def _on_maybe_stop(self, text: str) -> None:
         if is_stop(text):

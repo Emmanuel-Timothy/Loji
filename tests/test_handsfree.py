@@ -10,7 +10,7 @@ np = pytest.importorskip("numpy")
 
 from clients.avatar import handsfree  # noqa: E402
 from clients.avatar.echo import EchoCanceller, Played  # noqa: E402
-from clients.avatar.handsfree import READ_ALOUD, Hearing, VoiceID, is_stop, write_json  # noqa: E402
+from clients.avatar.handsfree import READ_ALOUD, Hearing, VoiceID, after_name, is_stop, write_json  # noqa: E402
 from clients.avatar.voice import BLOCK, RATE  # noqa: E402
 
 QUIET, LOUD, HER = 0.001, 0.1, 0.02     # how loud each block is; the fake detector hears speech above 0.01
@@ -62,11 +62,38 @@ class Ear:
         return [k for k, _ in self.said]
 
 
-def test_talking_without_her_name_is_ignored():
+def test_what_the_quick_check_missed_gets_a_second_one():
     e = Ear()
-    e.hear(LOUD, 5)
+    e.hear(QUIET, 1)
+    e.hear(LOUD, 3)
     e.hear(QUIET, 3)
-    assert e.said == [] and e.h.mode == "idle"
+    assert e.kinds == ["overheard"] and e.h.mode == "idle" and len(e.said[0][1]) > 3 * RATE
+    e.h.tell("wake")
+    e.hear(QUIET, 1)
+    assert e.kinds == ["overheard", "woken", "ready"]
+    for quiet_ear, talk in ((Ear(), 20), (Ear(is_me=lambda x: False), 3), (Ear(ready=lambda: False), 3)):
+        quiet_ear.hear(LOUD, talk)                  # a film, a stranger, or while she's busy
+        quiet_ear.hear(QUIET, 2)
+        assert quiet_ear.said == []
+
+
+def test_her_name_counts_only_at_the_start():
+    e = Ear()
+    e.hear(LOUD, 3)
+    e.next_wake = 0
+    e.hear(LOUD, 1)
+    e.hear(QUIET, 2)
+    assert e.kinds == ["overheard"]
+
+
+def test_her_name_in_words():
+    for t, rest in (("Loji, what time is it?", "what time is it?"), ("Hey, Lodgy. Open my notes", "Open my notes"),
+                    ("Low G", ""), ("Loh ji besok hujan?", "besok hujan?"), ("Hai Logi tolong", "tolong"),
+                    ("洛基，你好", "你好"), ("Lodzzi!", "")):
+        assert after_name(t) == rest, t
+    for t in ("The logic is wrong", "Logic first", "Lodging was cheap", "Lo jadi pergi?", "Log in please", "Lucy called",
+              "Lodge", "逻辑很好", "Low glass", "I said Loji", ""):
+        assert after_name(t) is None, t
 
 
 def test_name_and_question_in_one_breath():
@@ -290,6 +317,26 @@ def test_window_wakes_listens_and_answers(app, tmp_path):
     assert "Stop." not in log(app)
     app.toggle_hands()
     assert not app.hands.active and handsfree.read_json(tmp_path / "handsfree.json") == {"on": False}
+
+
+def test_window_checks_what_it_overheard(app):
+    app.toggle_hands()
+    app.client.words = "I'm going to the shop."
+    app.hands.emit("overheard", np.zeros(RATE))
+    app.pump(lambda: app.client.heard and not app.checking)
+    assert "shop" not in log(app) and not app.client.sent
+    app.client.words = "Lodgy, how are you?"
+    app.hands.emit("overheard", np.zeros(RATE))
+    app.pump(lambda: app.client.sent == ["how are you?"])
+    app.pump(lambda: app.hands.ready() and app.state == "idle", 10)
+    app.client.words = "Loji!"
+    app.hands.emit("overheard", np.zeros(RATE))
+    app.pump(lambda: app.hands.told == ["wake"])
+    app.hands.emit("woken", None)
+    app.client.words = "[BLANK_AUDIO]"
+    app.hands.emit("heard", np.zeros(RATE))
+    app.pump(lambda: "couldn't make out" in log(app))
+    assert app.client.sent == ["how are you?"]
 
 
 def test_window_learns_and_forgets_a_voice(app):

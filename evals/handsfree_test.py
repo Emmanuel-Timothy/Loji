@@ -18,7 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from clients.avatar.echo import EchoCanceller, Played  # noqa: E402
-from clients.avatar.handsfree import (READ_ALOUD, WAKE_WORDS, Hearing, Vad, VoiceID, WakeWord,  # noqa: E402
+from clients.avatar.handsfree import (READ_ALOUD, WAKE_WORDS, Hearing, Vad, VoiceID, WakeWord, after_name,  # noqa: E402
                                       speaker_embedder)
 from clients.avatar.voice import BLOCK, RATE, encode_wav  # noqa: E402
 from loji.config import load_config  # noqa: E402
@@ -69,43 +69,44 @@ def blocks(x):
     return (x[i:i + BLOCK].astype(np.float32) for i in range(0, len(x) - BLOCK + 1, BLOCK))
 
 
-def wake(say, voices, folder, thresholds, listen):
-    calls = [(t, lang, room(say(t, lang, v))) for v in voices for t, lang in CALLS]
-    other = [(t, lang, room(say(t, lang, v))) for v in voices for t, lang in OTHER]
-    minutes = sum(len(x) for *_, x in other) / RATE / 60
+def wake(say, voices, cfg, thresholds):
+    """Through the same decisions as in the chat window: the quick model first, Whisper for what it missed."""
+    sounds = [(t, lang, room(np.concatenate([say(t, lang, v), np.zeros(RATE)])), group is CALLS)
+              for v in voices for group in (CALLS, OTHER) for t, lang in group]
+    vad, words, heard = Vad(model_dir(cfg.voice_dir, "vad")), {}, []
     for th in thresholds:
-        w, hits, false, used, missed, late = WakeWord(folder, th), 0, 0, {}, {}, []
-        t0 = time.perf_counter()
-        for group in (calls, other):
-            for text, lang, x in group:
-                w._start()
-                found = None
-                for b in blocks(x):
-                    ago = w.step(b)
-                    if ago is not None and found is None:
-                        found = ago
-                        late.append(ago / RATE)
-                        used[w.words[int(w.found)]] = used.get(w.words[int(w.found)], 0) + 1
-                if group is calls:
-                    hits += found is not None
-                    if found is None:
-                        missed[f"{text} [{lang}]"] = missed.get(f"{text} [{lang}]", 0) + 1
-                elif found is not None:
-                    false += 1
-                    print("   by mistake:", w.words[int(w.found)] if w.found else "", "<-", text)
-        took = time.perf_counter() - t0
-        print(f"threshold {th}: heard {hits} of {len(calls)}, by mistake {false} in {minutes:.1f} min of tricky speech, "
-              f"decided {np.mean(late or [0]):.2f} s after the word, CPU {took / sum(len(x) / RATE for g in (calls, other) for *_, x in g):.1%}")
-        print("   missed:", missed, "\n   matched by:", used)
-    print("what is left after the wake word is cut off:")
-    w = WakeWord(folder, thresholds[0])
-    for text, _, x in calls[:5]:
-        w._start()
-        for i, b in enumerate(blocks(x), 1):
-            ago = w.step(b)
-            if ago is not None:
-                print(f"   {text}  ->  {listen(encode_wav(x[i * BLOCK - ago:]))['text']}")
-                break
+        w = WakeWord(model_dir(cfg.voice_dir, "wake"), th)
+        count = dict.fromkeys(("quick", "second", "missed", "quick by mistake", "second by mistake"), 0)
+        for n, (text, lang, x, call) in enumerate(sounds):
+            log = []
+            h = Hearing(vad, w, SimpleNamespace(active=False, text="", level=0, stop=lambda: None, resume=lambda: None),
+                        SimpleNamespace(mine=None, is_me=lambda x: True), lambda k, s: log.append((k, s)))
+            w._start()
+            vad.reset()
+            for b in blocks(x):
+                h.step(b)
+            kinds = [k for k, _ in log]
+            how = "missed"
+            if "woken" in kinds:
+                how = "quick"
+                if call and th == thresholds[0] and "heard" in kinds:
+                    heard.append((text, say.eng.listen(encode_wav(dict(log)["heard"]))["text"]))
+            elif "overheard" in kinds:
+                if n not in words:
+                    t0 = time.perf_counter()
+                    words[n] = (say.eng.listen(encode_wav(dict(log)["overheard"]))["text"], time.perf_counter() - t0)
+                if after_name(words[n][0]) is not None:
+                    how = "second"
+            if call:
+                count[how] += 1
+                if how == "missed":
+                    print(f"   missed: {text} [{lang}] -> {words.get(n, (kinds,))[0]}")
+            elif how != "missed":
+                count[how + " by mistake"] += 1
+                print(f"   {how} by mistake: {text}  {w.words[int(w.found)] if how == 'quick' else words[n][0]}")
+        print(f"threshold {th}:", count)
+    print(f"second check takes {np.median([s for _, s in words.values()]):.1f} s")
+    print("what is left after the wake word is cut off:", *(f"{a}  ->  {b}" for a, b in heard[:12]), sep="\n   ")
 
 
 def who(say, voices, model, threshold):
@@ -188,11 +189,11 @@ def main() -> None:
     what = a.what or ["wake", "id", "over"]
     if "wake" in what and installed(cfg.voice_dir, "wake"):
         print(f"== wake word ({len(WAKE_WORDS)} pronunciations)")
-        wake(say, a.voices, model_dir(cfg.voice_dir, "wake"), a.threshold, say.eng.listen)
+        wake(say, a.voices, cfg, a.threshold)
     if "id" in what and installed(cfg.voice_dir, "who"):
         print("== voice ID")
         d = model_dir(cfg.voice_dir, "who")
-        who(say, a.voices, d / f"{d.name}.onnx", 0.45)
+        who(say, a.voices, d / f"{d.name}.onnx", 0.5)
     if "over" in what:
         print("== talking over her (she should stop soon after 9.0 s)")
         over(say, a.voices, cfg)

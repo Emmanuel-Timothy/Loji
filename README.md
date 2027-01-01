@@ -16,7 +16,7 @@ Clients (avatar, Telegram, LAN) are thin and all call `POST /chat`.
 - Control window (start, stop and watch every part): done, see [docs/control.md](docs/control.md)
 - Library: she looks things up in your own documents (PostgreSQL + pgvector), see [docs/library.md](docs/library.md)
 - Current news: she checks the web by herself when you bring up something recent, see [docs/web.md](docs/web.md)
-- Voice, speaking and listening offline: see [docs/voice.md](docs/voice.md)
+- Voice, speaking and listening offline, hands-free if you like: see [docs/voice.md](docs/voice.md)
 - Memory: she saves lasting facts about you by herself, see [docs/memory.md](docs/memory.md)
 - M7 fine-tune: dataset [docs/dataset.md](docs/dataset.md), training and export [docs/finetune.md](docs/finetune.md)
 

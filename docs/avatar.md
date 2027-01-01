@@ -24,7 +24,7 @@ picture; the choice is saved in `data/avatar.json` and wins over `renderer` in `
 
 Files and pictures: the **+** button, or Ctrl+V with a copied picture or file ([files.md](files.md)).
 
-Keys: Enter = send, **F3 = talk to her** ([voice.md](voice.md)), Esc = clear input and hush her, **F1 = emotion test panel** (every
+Keys: Enter = send, **F3 = talk to her, F4 = hands-free** ([voice.md](voice.md)), Esc = clear input and hush her, **F1 = emotion test panel** (every
 emotion and state as a button, like the old test window), Ctrl+T = always on top.
 Click her face to poke her.
 

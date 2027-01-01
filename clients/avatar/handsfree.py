@@ -39,6 +39,18 @@ def is_stop(text: str) -> bool:
     return bool(STOP.match(text))
 
 
+# "Loji" the way Whisper writes it: Loji, Lodgy, Logi, Low G, Lord G, Loh ji, Lodzzi, 洛基
+NAME = re.compile(r"^\W*(?:(?:hey|hei|hi|hai|hello|halo|ok(?:ay|e)?|eh|yo|你好|嗨|嘿|哈喽)[\s,.!，。！]*)?"
+                  r"(?:l(?:o|u)(?:h|w|r?d)?[\s-]?(?:d?[jg]|dz+)(?:i|y|ie|ee|ey)(?![a-z])|lo[hc]?[ck]h?[iy](?![a-z])|"
+                  r"lo(?:w|h|rd)[\s-][jg](?![a-z])|lodz+(?![a-z])|洛基|洛吉|罗吉|羅吉|罗技|萝吉|露吉)[\s,.!?，。！？:-]*", re.I)
+
+
+def after_name(text: str) -> str | None:
+    """What was said after "Loji", or None when it doesn't start with her name."""
+    m = NAME.match(text)
+    return text[m.end():].strip() if m else None
+
+
 def seconds(blocks: int) -> float:
     return blocks * BLOCK / RATE
 
@@ -97,9 +109,11 @@ class Hearing:
     wake.step(block) -> None, or how many samples ago "Loji" ended
     speaker: active, level, text, pause(), resume(), stop()
     emit(kind, value): "woken" | "ready" | "heard" (samples) | "nothing" | "stranger" | "maybe stop" (samples)
+                      | "overheard" (samples): someone spoke and might have said her name; the words will tell
     """
     SETTLE = 8              # blocks until her voice has left the speakers after a pause
     CHECK = 16              # blocks in which you must still be talking to count as an interruption
+    START = 45              # her name counts only this early in what you say, so "logic" mid-sentence doesn't
     LEARN = 40              # blocks of her voice before she can be interrupted, in the first reply only
 
     def __init__(self, vad, wake, speaker, voice_id: VoiceID, emit, ready=lambda: True):
@@ -108,8 +122,9 @@ class Hearing:
         self.echo: deque = deque(maxlen=90)         # how loud her voice comes back, after cleaning
         self.levels: deque = deque(maxlen=10)
         self.factor = 2.0                           # how much louder than that you must be
+        self.utter: list = []                       # (block, speech) of what is being said right now
         self.mode = "idle"                          # idle | check | answer (waiting for a yes or no) | capture
-        self.command: str | None = None             # from the window's thread: "listen" | "finish" | "cancel" | "resume"
+        self.command: str | None = None             # from the window's thread: "listen" | "wake" | "finish" | "cancel" | "resume"
 
     # -- from the window ----------------------------------------------------------
     def tell(self, command: str | None) -> None:
@@ -123,6 +138,8 @@ class Hearing:
         elif command == "listen":
             self.speaker.stop()
             self._capture([], trusted=True)
+        elif command == "wake" and self.mode == "idle":
+            self._woken(0)
         speech = self.vad.step(block)
         self.recent.append((block, speech))
         woke = self.wake.step(block)
@@ -133,19 +150,46 @@ class Hearing:
         elif self.mode == "answer":
             if command == "resume" or not self.speaker.active:
                 self._idle()
-        elif woke is not None and self.ready() and not self._said_by_her():
-            self._woken(woke)
         elif self.speaker.active:
-            self._over_her(block, speech)
+            if woke is not None and self.ready() and not self._said_by_her():
+                self._woken(woke)
+            else:
+                self._over_her(block, speech)
+        elif not self.ready():
+            self.utter = []
+        else:
+            self._overhear(block, speech, woke)
 
     def _said_by_her(self) -> bool:
-        return self.speaker.active and re.search(r"lo\W?[jg]i", self.speaker.text, re.I) is not None
+        return re.search(r"lo\W?d?[jg]", self.speaker.text, re.I) is not None
 
     def _idle(self) -> None:
         self.speaker.resume()
         self.mode = "idle"
 
     # -- the wake word ----------------------------------------------------------------
+    def _overhear(self, block, speech: bool, woke: int | None) -> None:
+        """The wake word model is quick but misses some: whatever it misses is checked once you pause."""
+        import numpy as np
+        if not self.utter:
+            if speech:
+                self.utter = list(self.recent)[-12:]
+            elif woke is not None:
+                self._woken(woke)
+            return
+        self.utter.append((block, speech))
+        if woke is not None and len(self.utter) - woke // BLOCK <= self.START:
+            return self._woken(woke)
+        spoken = sum(s for _, s in self.utter)
+        pause = PAUSE if seconds(spoken) > 1.5 else 0.5
+        if any(s for _, s in self.utter[-int(pause * RATE / BLOCK):]):
+            return
+        said, self.utter = self.utter, []
+        if 0.2 < seconds(spoken) and seconds(len(said)) < 15:
+            mine = np.concatenate([b for b, s in said if s])
+            if self.id.is_me(mine):
+                self.emit("overheard", np.concatenate([b for b, _ in said]))
+
     def _woken(self, ago: int) -> None:
         self.speaker.stop()
         after = -(-ago // BLOCK)
@@ -155,7 +199,7 @@ class Hearing:
 
     def _capture(self, before: list, trusted: bool = False, said: int = 0, paused: bool = False) -> None:
         """Start collecting. `said`: blocks of `before` that are speech."""
-        self.mode, self.trusted, self.paused = "capture", trusted, paused
+        self.mode, self.trusted, self.paused, self.utter = "capture", trusted, paused, []
         self.kept, self.speech = list(before), [False] * (len(before) - said) + [True] * said
         self.first, self.last, self.n, self.chime = (0 if said else None), 0, 0, 0
         self.vad.reset()
@@ -295,9 +339,9 @@ class WakeWord:
         self._samples += len(block)
         while self._kws.is_ready(self._stream):
             self._kws.decode_stream(self._stream)
-            self.found = self._kws.get_result(self._stream)
-            if self.found:
-                times = self._kws.timestamps(self._stream)
+            result = self._kws.keyword_spotter.get_result(self._stream)     # reading it clears it: once, for both
+            if result.keyword:
+                self.found, times = result.keyword.strip(), list(result.timestamps)
                 ended = int((times[-1] + 0.12) * RATE) if times else self._samples
                 ago = min(max(self._samples - ended, 0), 2 * RATE)
                 self._start()
