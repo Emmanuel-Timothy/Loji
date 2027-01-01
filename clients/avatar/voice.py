@@ -8,8 +8,11 @@ from __future__ import annotations
 import io
 import queue
 import threading
+import time
 import wave
 from pathlib import Path
+
+from loji.voice.engine import resample
 
 from .client import CoreError, LojiClient
 
@@ -51,11 +54,16 @@ def encode_wav(samples) -> bytes:
 
 
 class Speaker:
-    """say() returns at once; `active` stays true until she is done, `level` moves the mouth."""
+    """say() returns at once; `active` stays true until she is done, `level` moves the mouth.
+
+    `played` (echo.Played) gets a copy of every sound, so hands-free can take it out of the microphone."""
 
     def __init__(self, client: LojiClient, on_error):
         self.client, self.on_error = client, on_error   # on_error(text), called from a worker thread
+        self.played = None
+        self.text = ""
         self._stop = threading.Event()
+        self._hold = threading.Event()
         self._thread: threading.Thread | None = None
         self.level = 0.0
 
@@ -65,7 +73,9 @@ class Speaker:
 
     def say(self, text: str) -> None:
         self.stop()
+        self.text = text
         self._stop = threading.Event()
+        self._hold.clear()
         previous, stop = self._thread, self._stop
         self._thread = threading.Thread(target=self._run, args=(text, stop, previous), daemon=True)
         self._thread.start()
@@ -73,6 +83,12 @@ class Speaker:
     def stop(self) -> None:
         self._stop.set()
         self.level = 0.0
+
+    def pause(self) -> None:
+        self._hold.set()
+
+    def resume(self) -> None:
+        self._hold.clear()
 
     def _run(self, text: str, stop: threading.Event, previous: threading.Thread | None) -> None:
         if previous:
@@ -100,38 +116,70 @@ class Speaker:
                 put(e)
 
         threading.Thread(target=fetch, daemon=True).start()
+        out = None
         try:
+            _, sd = _audio()
+            rate = 0
             while not stop.is_set():
                 try:
-                    item = clips.get(timeout=0.1)
+                    item = clips.get(timeout=0.02 if out else 0.1)
                 except queue.Empty:
+                    if out:                     # the next sentence isn't ready: keep the sound running
+                        self._write(out, None, rate // 25, stop)
                     continue
                 if item is None:
                     break
                 if isinstance(item, Exception):
                     raise item
-                self._play(item, stop)
+                samples, r = decode_wav(item)
+                if r != rate:
+                    if out:
+                        out.__exit__(None, None, None)
+                    out, rate = sd.OutputStream(samplerate=r, channels=1, dtype="int16").__enter__(), r
+                    self._clock = time.monotonic() + float(getattr(out, "latency", 0) or 0)
+                self._play(out, samples, rate, stop)
+            if stop.is_set() and out:
+                out.abort()
         except Exception as e:      # no sound card, unplugged headphones, core gone: the text is still there
             if not stop.is_set():
                 self.on_error(str(e) if isinstance(e, (CoreError, SoundError)) else f"no sound: {e}")
         finally:
+            try:
+                if out:
+                    out.__exit__(None, None, None)
+            except Exception:
+                pass                # the device is gone
             if stop is self._stop:
                 self.level = 0.0
 
-    def _play(self, data: bytes, stop: threading.Event) -> None:
-        np, sd = _audio()
-        samples, rate = decode_wav(data)
+    def _play(self, out, samples, rate: int, stop: threading.Event) -> None:
+        import numpy as np
         step = rate // 25
-        with sd.OutputStream(samplerate=rate, channels=1, dtype="int16") as out:
-            for i in range(0, len(samples), step):
-                if stop.is_set():
-                    out.abort()
-                    return
-                block = samples[i:i + step]
-                loud = float(np.sqrt(np.mean(np.square(block / 32768.0))))
-                if stop is self._stop:
-                    self.level = min(1.0, loud * 7)
-                out.write(block.reshape(-1, 1))
+        copy = resample(samples / 32768.0, rate, RATE) if self.played else None
+        i = 0
+        while i < len(samples) and not stop.is_set():
+            if self._hold.is_set():
+                self._write(out, None, step, stop)
+                continue
+            block = samples[i:i + step]
+            loud = float(np.sqrt(np.mean(np.square(block / 32768.0))))
+            if copy is not None:
+                self.played.add(round(self._clock * RATE), copy[i * RATE // rate:(i + len(block)) * RATE // rate])
+            self._write(out, block, rate, stop, min(1.0, loud * 7))
+            i += step
+
+    def _write(self, out, block, n: int, stop: threading.Event, level: float = 0.0) -> None:
+        """One block of sound, or `n` samples of silence."""
+        import numpy as np
+        if block is None:
+            rate, block = n * 25, np.zeros(n, dtype=np.int16)
+        else:
+            rate = n
+        if stop is self._stop:
+            self.level = level
+        out.write(block.reshape(-1, 1))
+        # when the next block will be heard; later than planned only if the sound card ran dry
+        self._clock = max(self._clock + len(block) / rate, time.monotonic())
 
 
 class Ears:

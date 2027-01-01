@@ -6,6 +6,7 @@ State flow:  idle -> listening (you type) -> thinking (request sent)
 Long inactivity makes her sleepy; any key or click wakes her.
 The + button or Ctrl+V adds files and pictures to the next message.
 Talk (or F3) listens to the microphone; the Voice button turns reading out loud on and off, Esc hushes her.
+Hands-free (or F4) keeps listening for "Loji" and lets you talk over her.
 F1 shows the emotion test panel, F2 (or the button on the picture) switches between the
 full-colour and red-line styles, Ctrl+T toggles always-on-top.
 """
@@ -31,9 +32,10 @@ from loji.voice import read_voice_switch, write_voice_switch
 from loji.voice.models import model_dir
 
 from .client import CoreError, LojiClient
+from .handsfree import READ_ALOUD, HandsFree, chime, is_stop, read_json, write_json
 from .expressions import EXPRESSIONS, STATES
 from .renderers import RENDERERS, STYLES, make_renderer
-from .voice import Ears, Speaker
+from .voice import Ears, Speaker, encode_wav
 
 ROOT = Path(__file__).resolve().parents[2]
 ICON = ROOT / "assets" / "loji.ico"
@@ -56,6 +58,8 @@ class Settings:
     emotion_hold_seconds: float = 10.0
     sleep_after_minutes: float = 5.0
     chars_per_second: float = 45.0
+    wake_threshold: float = 0.25    # hands-free: lower = hears "Loji" more easily, but also by mistake
+    voice_match: float = 0.45       # hands-free: how alike a voice must be to yours (0 to 1)
     token: str = ""
 
 
@@ -138,6 +142,15 @@ class AvatarApp:
         self.results: queue.Queue = queue.Queue()
         self.speaker = Speaker(self.client, lambda text: self.results.put((self._sys, text)))
         self.ears = Ears(model_dir(data_dir / "voice", "vad") / "silero_vad.onnx")
+        self.hands_file = data_dir / "handsfree.json"
+        self.hands_wanted = read_json(self.hands_file).get("on") is True
+        self.hands_ready = False                # its two models are there
+        self.offer_handsfree = False            # the download was asked for by the hands-free button
+        self.lesson: list | None = None         # recordings while she learns your voice
+        self.hands = HandsFree(data_dir / "voice", data_dir, self.speaker,
+                               lambda kind, value: self.results.put((lambda v: self._on_hands(kind, v), value)),
+                               lambda: not self.busy and self.lesson is None,
+                               settings.wake_threshold, settings.voice_match)
         self.busy = False
         self.pending: dict | None = None
         self.files: list[tuple[str, bytes | Path]] = []   # attached to the next message
@@ -175,6 +188,10 @@ class AvatarApp:
         self.voice_btn = tk.Button(self.stage, command=self.toggle_voice, bg="#1a0a0d", fg="#ff6a5e",
                                    activebackground="#3a1016", activeforeground="#ffb3aa", relief="flat",
                                    bd=0, padx=8, pady=3, font=(base, 9), cursor="hand2", takefocus=0)
+        self.hands_btn, self.me_btn = (
+            tk.Button(self.stage, command=cmd, bg="#1a0a0d", fg="#ff6a5e", activebackground="#3a1016",
+                      activeforeground="#ffb3aa", relief="flat", bd=0, padx=8, pady=3, font=(base, 9), cursor="hand2",
+                      takefocus=0) for cmd in (self.toggle_hands, self.teach_voice))
         self._show_voice()
         style_error = None
         try:
@@ -244,6 +261,7 @@ class AvatarApp:
         r.bind("<F1>", lambda _e: self._toggle_debug())
         r.bind("<F2>", lambda _e: self.switch_style())
         r.bind("<F3>", lambda _e: self.listen())
+        r.bind("<F4>", lambda _e: self.toggle_hands())
         r.bind("<Control-t>", lambda _e: self._toggle_topmost())
         r.bind_all("<Key>", lambda _e: self._activity(), add="+")
         r.bind_all("<Button>", lambda _e: self._activity(), add="+")
@@ -317,6 +335,7 @@ class AvatarApp:
         self.style_btn.lift()
         self.voice_btn.place(x=22, y=18, anchor="nw")
         self.voice_btn.lift()
+        self._show_hands()
 
     def switch_style(self) -> None:
         name = STYLES[1] if self.style == STYLES[0] else STYLES[0]
@@ -343,6 +362,7 @@ class AvatarApp:
     def _show_voice(self) -> None:
         self.voice_btn.configure(text="Voice on" if self.voice_on and self.voice_ready else
                                  "Voice off" if self.voice_ready else "Get voice")
+        self._show_hands()
 
     def toggle_voice(self) -> None:
         if not self.voice_ready:
@@ -371,23 +391,29 @@ class AvatarApp:
         if self.next_install_check is not None:
             return
         if self.voice_offered:
-            self._sys("Downloading my voice. You can keep chatting.")
+            self._sys("Downloading. You can keep chatting.")
+            self.voice_offered = False
             self.next_install_check = 0.0
             self._background(self.client.voice_install, self._on_voice, self._on_voice_error)
         else:
             self._background(lambda: self.client.voice_status(size=True), self._offer_voice, self._on_voice_error)
 
     def _offer_voice(self, st: dict) -> None:
-        if st["installed"] or st["installing"]:
+        if st["installing"] or st["installed"] and (st.get("handsfree", True) or not self.offer_handsfree):
             self._on_voice(st)
             return
         self.voice_offered = True
         mb = st.get("download_mb")
+        if st["installed"]:
+            self._sys(f"To listen for my name I need one more download{f' of {mb:,} MB' if mb else ''}. "
+                      "Press Hands-free again to start.")
+            return
         self._sys(f"To speak and listen I need a one-time download{f' of {mb:,} MB' if mb else ''}. "
                   "After that it works offline. Press Get voice again to start.")
 
     def _on_voice(self, st: dict) -> None:
         was, self.voice_ready = self.voice_ready, st["installed"]
+        self.hands_ready = self.voice_ready and st.get("handsfree", False)
         if st["installing"]:
             self.next_install_check = time.monotonic() + 1.0
             self.voice_btn.configure(text=st["progress"] or "Downloading")
@@ -395,9 +421,11 @@ class AvatarApp:
         started, self.next_install_check = self.next_install_check is not None, None
         self._show_voice()
         if st["error"] and started:
-            self._sys(st["error"] + ". Press Get voice to continue.")
+            self._sys(st["error"] + f". Press {'Hands-free' if self.voice_ready else 'Get voice'} to continue.")
         elif self.voice_ready and not was and started:
             self._sys("My voice is ready. Press Talk or F3 to talk to me.")
+        if self.hands_ready and (self.hands_wanted or started and self.offer_handsfree):
+            self._start_hands(tell=started)
 
     def _on_voice_error(self, err: Exception) -> None:
         self.next_install_check = None
@@ -406,17 +434,29 @@ class AvatarApp:
 
     def listen(self) -> None:
         """Talk button: start listening, or stop early if already listening."""
+        if self.hands.active:                   # it has the microphone already
+            if self.talk_btn.cget("text") == "Done":
+                self.hands.tell("finish")
+            elif self._may_listen():
+                self.hands.tell("listen")
+                self._show_listening()
+            return
         if self.ears.active:
             self.ears.finish()
             return
         if not self.voice_ready:
             self._get_voice()
             return
-        if self.busy:
-            return
-        if self.pending:
+        if self._may_listen():
+            self._show_listening()
+            self.ears.start(lambda out: self.results.put((self._on_heard, out)))
+
+    def _may_listen(self) -> bool:
+        if self.pending and not self.busy:
             self._sys("Approve or deny the pending action first.")
-            return
+        return not (self.busy or self.pending or self.lesson is not None)
+
+    def _show_listening(self) -> None:
         self._finish_speech()
         self.speaker.stop()                     # so she doesn't hear herself
         self._activity()
@@ -425,7 +465,6 @@ class AvatarApp:
         self.talk_btn.configure(text="Done")
         self.set_state("listening")
         self._background(self.client.voice_warm_up, lambda _r: None, lambda _e: None)
-        self.ears.start(lambda out: self.results.put((self._on_heard, out)))
 
     def _stop_listening(self, text: str = "") -> None:
         self.busy = False
@@ -448,14 +487,155 @@ class AvatarApp:
 
     def _on_words(self, text: str) -> None:
         self._stop_listening("" if text else "I couldn't make out any words.")
-        if text:
+        if text and not (self.hands.active and is_stop(text)):
             self._send_text(text)
+
+    # -- hands-free ------------------------------------------------------------
+    def _show_hands(self) -> None:
+        if not self.voice_ready or not self.renderer:
+            self.hands_btn.place_forget()
+            self.me_btn.place_forget()
+            return
+        on = self.hands.active
+        self.hands_btn.configure(text="Hands-free on" if on else "Hands-free off")
+        self.hands_btn.place(x=22, y=50, anchor="nw")
+        self.hands_btn.lift()
+        if on:
+            self.me_btn.configure(text=f"Cancel ({len(self.lesson)}/{len(READ_ALOUD)})" if self.lesson is not None else
+                                  "Only my voice" if self.hands.knows_me else "Anyone's voice")
+            self.me_btn.place(x=22, y=82, anchor="nw")
+            self.me_btn.lift()
+        else:
+            self.me_btn.place_forget()
+
+    def toggle_hands(self) -> None:
+        if self.hands.active:
+            self._stop_hands()
+            self._want_hands(False)
+        elif self.hands_ready:
+            if self.ears.active:
+                self._sys("Finish talking first.")
+                return
+            self._start_hands(tell=True)
+        elif self.voice_ready:
+            self.offer_handsfree = True
+            self._get_voice()
+        else:
+            self._get_voice()
+
+    def _want_hands(self, on: bool) -> None:
+        self.hands_wanted = on
+        try:
+            write_json(self.hands_file, {"on": on})
+        except OSError:
+            pass    # it still counts until the window closes
+
+    def _start_hands(self, tell: bool) -> None:
+        self.offer_handsfree = False
+        if self.hands.active or self.ears.active:
+            return
+        self._want_hands(True)
+        self.hands.start()
+        self._background(self.client.voice_warm_up, lambda _r: None, lambda _e: None)
+        self._show_hands()
+        if tell:
+            self._sys('Hands-free is on. Say "Loji" and what you want, and talk over me any time. '
+                      "The microphone stays open, but nothing is saved."
+                      + ("" if self.hands.knows_me else " Press Anyone's voice to make me listen only to you."))
+
+    def _stop_hands(self) -> None:
+        self.hands.stop()
+        self.lesson = None
+        if self.talk_btn.cget("text") == "Done":
+            self._stop_listening()
+        self._show_hands()
+
+    def _on_hands(self, kind: str, value) -> None:
+        if kind == "error":
+            self._stop_hands()
+            self._sys(f"{value}. Hands-free is off now.")
+        elif not self.hands.active:
+            return
+        elif self.lesson is not None:
+            self._on_lesson(kind, value)
+        elif kind == "woken":
+            if self._may_listen():
+                self._show_listening()
+            elif self.talk_btn.cget("text") != "Done":
+                self.hands.tell("cancel")       # a typed message was quicker
+        elif kind == "maybe stop":
+            wav = encode_wav(value)
+            self._background(lambda: self.client.voice_listen(wav), self._on_maybe_stop,
+                             lambda _e: self.hands.tell("resume"))
+        elif self.talk_btn.cget("text") != "Done":
+            return                              # cancelled in the meantime
+        elif kind == "ready":
+            threading.Thread(target=chime, daemon=True).start()
+        elif kind == "heard":
+            self._on_heard(encode_wav(value))
+        elif kind == "nothing":
+            self._stop_listening("I didn't hear anything.")
+        elif kind == "stranger":
+            self._stop_listening("That didn't sound like you, so I ignored it.")
+
+    def _on_maybe_stop(self, text: str) -> None:
+        if is_stop(text):
+            self._finish_speech()
+            self.speaker.stop()
+        self.hands.tell("resume")
+
+    # -- learning your voice -----------------------------------------------------
+    def teach_voice(self) -> None:
+        if self.lesson is not None:
+            self.lesson = None
+            self.hands.tell("cancel")
+            self._sys("Okay, never mind.")
+        elif self.hands.knows_me:
+            self.hands.forget()
+            self._sys("I forgot your voice and listen to everyone now. Press Anyone's voice to teach me again.")
+        elif self._may_listen():
+            self.speaker.stop()
+            self._finish_speech()
+            self.lesson = []
+            self._sys("Let me learn your voice. Read three sentences out loud, the way you normally talk.")
+            self._next_sentence()
+        self._show_hands()
+
+    def _next_sentence(self) -> None:
+        self._sys(f"{len(self.lesson) + 1}. \u201c{READ_ALOUD[len(self.lesson)]}\u201d")
+        self.hands.tell("listen")
+        self._show_hands()
+
+    def _on_lesson(self, kind: str, value) -> None:
+        if kind == "nothing":
+            self.lesson = None
+            self._sys("I didn't hear anything, so I stopped. Press Anyone's voice to try again.")
+        elif kind == "heard":
+            if len(value) < 2.5 * 16000:
+                self._sys("That was very short. Please read the whole sentence.")
+            else:
+                self.lesson.append(value)
+            if len(self.lesson) < len(READ_ALOUD):
+                self._next_sentence()
+                return
+            clips, self.lesson = self.lesson, None
+            try:
+                learned = self.hands.learn(clips)
+            except Exception as e:
+                self._sys(f"I couldn't learn your voice: {e}")
+            else:
+                self._sys("Got it. From now on I only listen to you. Very short words can still come from anyone."
+                          if learned else "Those three didn't sound like the same person. Try again somewhere quieter.")
+        self._show_hands()
 
     def _escape(self) -> None:
         self.entry.delete(0, "end")
         self.speaker.stop()
         if self.ears.active:
             self.ears.cancel()
+            self._stop_listening()
+        elif self.hands.active and self.talk_btn.cget("text") == "Done":
+            self.hands.tell("cancel")
             self._stop_listening()
 
     def _toggle_debug(self) -> None:
@@ -743,5 +923,6 @@ def main(argv: list[str] | None = None) -> None:
         s = replace(s, renderer="sprites")
     root = tk.Tk()
     set_icon(root, "Loji.Chat")
-    AvatarApp(root, s)
+    app = AvatarApp(root, s)
     root.mainloop()
+    app.hands.stop()

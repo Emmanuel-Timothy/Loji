@@ -46,22 +46,47 @@ MODELS = {
     "vad": Model("Speech detector", f"{RELEASES}/asr-models/silero_vad.onnx", ("silero_vad.onnx",)),
 }
 
+# Only for hands-free listening; the voice works without them. Both run in the chat window.
+HANDSFREE = {
+    "wake": Model("Wake word", f"{RELEASES}/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+                  ("encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx", "decoder-epoch-13-avg-2-chunk-8-left-64.onnx",
+                   "joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx", "tokens.txt"),
+                  keep=("encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+                        "decoder-epoch-13-avg-2-chunk-8-left-64.onnx",
+                        "joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx", "tokens.txt")),
+    "who": Model("Voice ID", f"{RELEASES}/speaker-recongition-models/"   # spelled like that there
+                 "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+                 ("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",)),
+}
+
 
 class VoiceError(Exception):
     pass
 
 
+def _model(key: str) -> Model:
+    return MODELS[key] if key in MODELS else HANDSFREE[key]
+
+
 def model_dir(base: Path, key: str) -> Path:
-    return Path(base) / MODELS[key].folder
+    return Path(base) / _model(key).folder
 
 
 def installed(base: Path, key: str) -> bool:
     d = model_dir(base, key)
-    return all((d / f).exists() for f in MODELS[key].files)
+    return all((d / f).exists() for f in _model(key).files)
 
 
 def all_installed(base: Path) -> bool:
     return all(installed(base, k) for k in MODELS)
+
+
+def handsfree_installed(base: Path) -> bool:
+    return all(installed(base, k) for k in HANDSFREE)
+
+
+def missing(base: Path) -> dict[str, Model]:
+    return {k: m for k, m in {**MODELS, **HANDSFREE}.items() if not installed(base, k)}
 
 
 def _extract(archive: Path, model: Model, dest: Path) -> None:
@@ -102,7 +127,7 @@ class Installer:
         self._http = client
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
-        self._mb: int | None = None
+        self._mb: dict[tuple, int] = {}
         self.progress = ""
         self.error = ""
         self.pause = 3.0        # seconds before trying again
@@ -118,30 +143,31 @@ class Installer:
 
     def status(self, size: bool = False) -> dict:
         ready = all_installed(self.base)
-        out = {"installed": ready, "installing": self.running, "progress": self.progress if self.running else "",
+        hands = handsfree_installed(self.base)
+        out = {"installed": ready, "handsfree": hands, "installing": self.running, "progress": self.progress if self.running else "",
                "error": self.error}
-        if size and not ready:
+        if size and not (ready and hands):
             out["download_mb"] = self.download_mb()
         return out
 
     def download_mb(self) -> int | None:
         """Size of what's missing, asked from the server. None if it can't be reached."""
-        if self._mb is None:
+        todo = tuple(missing(self.base))
+        if todo not in self._mb:
             try:
                 total = 0
-                for k, m in MODELS.items():
-                    if not installed(self.base, k):
-                        r = self._client().head(m.url, timeout=8)
-                        r.raise_for_status()
-                        total += int(r.headers["content-length"])
-                self._mb = round(total / 1e6)
+                for m in missing(self.base).values():
+                    r = self._client().head(m.url, timeout=8)
+                    r.raise_for_status()
+                    total += int(r.headers["content-length"])
+                self._mb[todo] = round(total / 1e6)
             except (httpx.HTTPError, KeyError, ValueError):
                 return None
-        return self._mb
+        return self._mb[todo]
 
     def start(self) -> None:
         with self._lock:
-            if self.running or all_installed(self.base):
+            if self.running or not missing(self.base):
                 return
             self.error, self.progress = "", "starting"
             self._thread = threading.Thread(target=self.run, daemon=True)
@@ -149,9 +175,8 @@ class Installer:
 
     def run(self) -> None:
         try:
-            for key, m in MODELS.items():
-                if not installed(self.base, key):
-                    self._one(m)
+            for m in missing(self.base).values():
+                self._one(m)
             self.progress = ""
         except (httpx.HTTPError, OSError, EOFError, tarfile.TarError, VoiceError, ValueError) as e:
             self.error = f"The voice download stopped: {e or type(e).__name__}"
