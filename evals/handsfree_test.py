@@ -90,7 +90,8 @@ def wake(say, voices, cfg, thresholds):
             if "woken" in kinds:
                 how = "quick"
                 if call and th == thresholds[0] and "heard" in kinds:
-                    heard.append((text, say.eng.listen(encode_wav(dict(log)["heard"]))["text"]))
+                    got = say.eng.listen(encode_wav(dict(log)["heard"]))["text"]
+                    heard.append((f"{text} [{lang}]", after_name(got) or got))
             elif "overheard" in kinds:
                 if n not in words:
                     t0 = time.perf_counter()
@@ -106,7 +107,7 @@ def wake(say, voices, cfg, thresholds):
                 print(f"   {how} by mistake: {text}  {w.words[int(w.found)] if how == 'quick' else words[n][0]}")
         print(f"threshold {th}:", count)
     print(f"second check takes {np.median([s for _, s in words.values()]):.1f} s")
-    print("what is left after the wake word is cut off:", *(f"{a}  ->  {b}" for a, b in heard[:12]), sep="\n   ")
+    print("what she understood:", *(f"{a}  ->  {b}" for a, b in heard), sep="\n   ")
 
 
 def who(say, voices, model, threshold):
@@ -182,7 +183,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("what", nargs="*", default=[])
     ap.add_argument("--voices", type=int, nargs="+", default=[0, 2, 4, 5, 7, 9])
-    ap.add_argument("--threshold", type=float, nargs="+", default=[0.1, 0.25, 0.4])
+    ap.add_argument("--threshold", type=float, nargs="+", default=[0.1])
     a = ap.parse_args()
     cfg = load_config()
     say = Voices(cfg)

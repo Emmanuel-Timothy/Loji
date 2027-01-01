@@ -193,7 +193,8 @@ class Hearing:
     def _woken(self, ago: int) -> None:
         self.speaker.stop()
         after = -(-ago // BLOCK)
-        self._capture([b for b, _ in list(self.recent)[-after:]] if after else [])
+        # The whole sentence, name included: Whisper understands it better than one that starts halfway.
+        self._capture([b for b, _ in self.utter] or ([b for b, _ in list(self.recent)[-after:]] if after else []))
         self.chime = int(0.6 * RATE / BLOCK)        # she only chimes when you wait for her
         self.emit("woken", None)
 

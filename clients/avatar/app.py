@@ -59,7 +59,7 @@ class Settings:
     emotion_hold_seconds: float = 10.0
     sleep_after_minutes: float = 5.0
     chars_per_second: float = 45.0
-    wake_threshold: float = 0.25    # hands-free: lower = hears "Loji" more easily, but also by mistake
+    wake_threshold: float = 0.1     # hands-free: lower = hears "Loji" more easily, but also by mistake
     voice_match: float = 0.5        # hands-free: how alike a voice must be to yours (0 to 1)
     token: str = ""
 
@@ -491,7 +491,12 @@ class AvatarApp:
         text = re.sub(r"^\W*[\[(][^\])]*[\])]\W*$", "", text)     # Whisper's "[BLANK_AUDIO]" isn't something you said
         self._stop_listening("" if text else "I couldn't make out any words.")
         if self.hands.active:                   # "Loji, stop": the name isn't part of the question
-            text = after_name(text) or text
+            rest = after_name(text)
+            if rest is not None and not any(c.isalnum() for c in rest):
+                self._stop_listening()
+                self.hands.tell("wake")         # only her name so far: wait for the question
+                return
+            text = rest or text
         if text and not (self.hands.active and is_stop(text)):
             self._send_text(text)
 

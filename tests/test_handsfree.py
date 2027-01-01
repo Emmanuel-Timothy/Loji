@@ -103,7 +103,7 @@ def test_name_and_question_in_one_breath():
     e.hear(QUIET, 1.5)
     assert e.kinds == ["woken", "heard"]            # no chime while you're already talking
     clip = e.said[1][1]
-    assert 2.2 * RATE < len(clip) < 2.9 * RATE      # the word itself is cut off, the rest is all there
+    assert 2.5 * RATE < len(clip) < 3.3 * RATE      # all of it, from her name on
 
 
 def test_only_her_name_then_the_question():
@@ -332,6 +332,10 @@ def test_window_checks_what_it_overheard(app):
     app.client.words = "Loji!"
     app.hands.emit("overheard", np.zeros(RATE))
     app.pump(lambda: app.hands.told == ["wake"])
+    app.hands.emit("woken", None)
+    app.client.words, app.hands.told = "Loji.", []
+    app.hands.emit("heard", np.zeros(RATE))
+    app.pump(lambda: app.hands.told == ["wake"] and not app.busy)
     app.hands.emit("woken", None)
     app.client.words = "[BLANK_AUDIO]"
     app.hands.emit("heard", np.zeros(RATE))
