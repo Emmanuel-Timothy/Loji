@@ -89,7 +89,8 @@ def test_her_name_counts_only_at_the_start():
 def test_her_name_in_words():
     for t, rest in (("Loji, what time is it?", "what time is it?"), ("Hey, Lodgy. Open my notes", "Open my notes"),
                     ("Low G", ""), ("Loh ji besok hujan?", "besok hujan?"), ("Hai Logi tolong", "tolong"),
-                    ("洛基，你好", "你好"), ("Lodzzi!", "")):
+                    ("洛基，你好", "你好"), ("Lodzzi!", ""), ("Lodzib besok hujan?", "besok hujan?"),
+                    ("Hey, Luigi, open it", "open it")):
         assert after_name(t) == rest, t
     for t in ("The logic is wrong", "Logic first", "Lodging was cheap", "Lo jadi pergi?", "Log in please", "Lucy called",
               "Lodge", "逻辑很好", "Low glass", "I said Loji", ""):

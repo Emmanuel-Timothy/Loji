@@ -42,7 +42,7 @@ def is_stop(text: str) -> bool:
 # "Loji" the way Whisper writes it: Loji, Lodgy, Logi, Low G, Lord G, Loh ji, Lodzzi, 洛基
 NAME = re.compile(r"^\W*(?:(?:hey|hei|hi|hai|hello|halo|ok(?:ay|e)?|eh|yo|你好|嗨|嘿|哈喽)[\s,.!，。！]*)?"
                   r"(?:l(?:o|u)(?:h|w|r?d)?[\s-]?(?:d?[jg]|dz+)(?:i|y|ie|ee|ey)(?![a-z])|lo[hc]?[ck]h?[iy](?![a-z])|"
-                  r"lo(?:w|h|rd)[\s-][jg](?![a-z])|lodz+(?![a-z])|洛基|洛吉|罗吉|羅吉|罗技|萝吉|露吉)[\s,.!?，。！？:-]*", re.I)
+                  r"lo(?:w|h|rd)[\s-][jg](?![a-z])|lodz+[a-z]{0,2}(?![a-z])|luigi(?![a-z])|lohg(?![a-z])|洛基|洛吉|罗吉|羅吉|罗技|萝吉|露吉)[\s,.!?，。！？:-]*", re.I)
 
 
 def after_name(text: str) -> str | None:
